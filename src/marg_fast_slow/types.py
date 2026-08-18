@@ -1,0 +1,112 @@
+"""Shared types used by models, integrators, and adapters."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Callable, Mapping, Protocol, Sequence
+
+import jax
+import jax.numpy as jnp
+
+from .utils import bounds_midpoint, ensure_bounds
+
+Array = Any
+LogDensity = Callable[[Array], Array]
+BatchLogDensity = Callable[[Array], Array]
+
+
+@dataclass(slots=True)
+class FastProblem:
+    """Fast-parameter integration problem at one fixed slow point.
+
+    Bounds are stored internally as ``(n_fast, 2)`` with columns ``lo, hi``.
+    ``log_density`` should return the log of the unnormalised fast density.
+    """
+
+    names: Sequence[str]
+    log_density: LogDensity
+    bounds: Array | None = None
+    reference: Array | None = None
+    batch_log_density: BatchLogDensity | None = None
+    gradient: Callable[[Array], Array] | None = None
+    hessian: Callable[[Array], Array] | None = None
+    metadata: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "names", tuple(self.names))
+        bounds = ensure_bounds(self.bounds, ndim=len(self.names)) if self.bounds is not None else None
+        object.__setattr__(self, "bounds", bounds)
+        if self.reference is None:
+            reference = bounds_midpoint(bounds) if bounds is not None else jnp.zeros(len(self.names))
+        else:
+            reference = jnp.asarray(self.reference, dtype=float)
+        if reference.shape != (len(self.names),):
+            raise ValueError("reference must have shape (n_fast,)")
+        object.__setattr__(self, "reference", reference)
+
+    @property
+    def dim(self) -> int:
+        return len(self.names)
+
+    def evaluate(self, x: Array) -> float:
+        return float(self.log_density(jnp.asarray(x, dtype=float)))
+
+    def evaluate_batch(self, xs: Array):
+        xs = jnp.asarray(xs, dtype=float)
+        if xs.ndim != 2 or xs.shape[1] != self.dim:
+            raise ValueError("xs must have shape (n_points, n_fast)")
+        if self.batch_log_density is not None:
+            return jnp.asarray(self.batch_log_density(xs), dtype=float)
+        try:
+            return jnp.asarray(jax.vmap(self.log_density)(xs), dtype=float)
+        except Exception:
+            return jnp.array([self.evaluate(x) for x in xs], dtype=float)
+
+    def gradient_at(self, x: Array):
+        if self.gradient is not None:
+            return jnp.asarray(self.gradient(jnp.asarray(x, dtype=float)), dtype=float)
+        return jnp.asarray(jax.grad(self.log_density)(jnp.asarray(x, dtype=float)), dtype=float)
+
+    def hessian_at(self, x: Array):
+        if self.hessian is not None:
+            return jnp.asarray(self.hessian(jnp.asarray(x, dtype=float)), dtype=float)
+        return jnp.asarray(jax.hessian(self.log_density)(jnp.asarray(x, dtype=float)), dtype=float)
+
+
+class FastSlowModel(Protocol):
+    """Protocol for objects that freeze slow parameters into a fast problem."""
+
+    slow_names: Sequence[str]
+    fast_names: Sequence[str]
+
+    def freeze(self, slow_params: Array) -> FastProblem:
+        ...
+
+
+@dataclass(slots=True)
+class IntegratorState:
+    """Warm-start state shared between neighbouring slow points."""
+
+    mode: Array | None = None
+    covariance: Array | None = None
+    random_key: Any | None = None
+    draws: Array | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class MarginalResult:
+    """Result returned by every fast-space integrator."""
+
+    logz: float
+    method: str
+    logz_err: float | None = None
+    diagnostics: dict[str, Any] = field(default_factory=dict)
+    state: IntegratorState | None = None
+    mode: Array | None = None
+    covariance: Array | None = None
+    samples: Array | None = None
+    log_weights: Array | None = None
+
+    def __float__(self) -> float:
+        return float(self.logz)

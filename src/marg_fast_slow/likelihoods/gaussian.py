@@ -1,0 +1,218 @@
+"""Gaussian covariance-model utilities."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+import jax.numpy as jnp
+
+from marg_fast_slow.utils import bounds_from_mapping, ensure_bounds
+from marg_fast_slow.types import FastProblem
+
+
+@dataclass
+class GaussianCovModel:
+    """Joint Gaussian model with a slow/fast parameter split.
+
+    The joint density is evaluated in the named parameter ordering supplied by
+    ``param_names``.  By default it is unnormalised, matching the legacy example
+    scripts.  Set ``normalised=True`` if the full Gaussian normalisation should
+    be included in the joint log-density.
+    """
+
+    mean: object
+    covariance: object
+    param_names: Sequence[str]
+    slow_names: Sequence[str]
+    fast_names: Sequence[str]
+    bounds: Mapping[str, tuple[float, float]] | object | None = None
+    labels: Mapping[str, str] | None = None
+    n_sigma_bounds: float = 6.0
+    normalised: bool = False
+
+    def __post_init__(self) -> None:
+        self.mean = jnp.asarray(self.mean, dtype=float)
+        self.covariance = jnp.asarray(self.covariance, dtype=float)
+        self.param_names = tuple(self.param_names)
+        self.slow_names = tuple(self.slow_names)
+        self.fast_names = tuple(self.fast_names)
+        if self.mean.shape != (len(self.param_names),):
+            raise ValueError("mean shape must match param_names")
+        if self.covariance.shape != (len(self.param_names), len(self.param_names)):
+            raise ValueError("covariance shape must match param_names")
+
+        self.slow_idx = tuple(self.param_names.index(p) for p in self.slow_names)
+        self.fast_idx = tuple(self.param_names.index(p) for p in self.fast_names)
+        slow_idx = jnp.array(self.slow_idx)
+        fast_idx = jnp.array(self.fast_idx)
+        self.precision = jnp.linalg.inv(self.covariance)
+        self.P_ss = self.precision[jnp.ix_(slow_idx, slow_idx)]
+        self.P_sf = self.precision[jnp.ix_(slow_idx, fast_idx)]
+        self.P_fs = self.precision[jnp.ix_(fast_idx, slow_idx)]
+        self.P_ff = self.precision[jnp.ix_(fast_idx, fast_idx)]
+        self.P_ff_inv = jnp.linalg.inv(self.P_ff)
+        self.mu_s = self.mean[slow_idx]
+        self.mu_f = self.mean[fast_idx]
+        sign, logdet_cov = jnp.linalg.slogdet(self.covariance)
+        if bool(sign <= 0):
+            raise ValueError("covariance must be positive definite")
+        self.joint_lognorm = (
+            -0.5 * (len(self.param_names) * jnp.log(2.0 * jnp.pi) + logdet_cov)
+            if self.normalised
+            else 0.0
+        )
+        self.labels = dict(self.labels or {name: name for name in self.param_names})
+
+        if self.bounds is None:
+            sigma = jnp.sqrt(jnp.diag(self.covariance))
+            bounds_map = {
+                name: (
+                    float(self.mean[i] - self.n_sigma_bounds * sigma[i]),
+                    float(self.mean[i] + self.n_sigma_bounds * sigma[i]),
+                )
+                for i, name in enumerate(self.param_names)
+            }
+        elif isinstance(self.bounds, Mapping):
+            bounds_map = dict(self.bounds)
+        else:
+            arr = ensure_bounds(self.bounds, ndim=len(self.param_names))
+            bounds_map = {
+                name: (float(arr[i, 0]), float(arr[i, 1]))
+                for i, name in enumerate(self.param_names)
+            }
+        self.bounds_map = bounds_map
+        self.slow_bounds = bounds_from_mapping(self.slow_names, self.bounds_map)
+        self.fast_bounds = bounds_from_mapping(self.fast_names, self.bounds_map)
+        self.slow_labels = tuple(self.labels.get(p, p) for p in self.slow_names)
+        self.fast_labels = tuple(self.labels.get(p, p) for p in self.fast_names)
+
+    @property
+    def joint_names(self) -> tuple[str, ...]:
+        return tuple(self.slow_names) + tuple(self.fast_names)
+
+    @property
+    def joint_bounds(self):
+        return jnp.vstack([self.slow_bounds, self.fast_bounds])
+
+    @property
+    def joint_labels(self) -> tuple[str, ...]:
+        return tuple(self.slow_labels) + tuple(self.fast_labels)
+
+    def assemble(self, slow_params, fast_params):
+        theta = jnp.empty(len(self.param_names), dtype=float)
+        theta = theta.at[jnp.array(self.slow_idx)].set(jnp.asarray(slow_params, dtype=float))
+        theta = theta.at[jnp.array(self.fast_idx)].set(jnp.asarray(fast_params, dtype=float))
+        return theta
+
+    def logpost_full(self, theta) -> float:
+        delta = jnp.asarray(theta, dtype=float) - self.mean
+        return float(self.joint_lognorm - 0.5 * delta @ self.precision @ delta)
+
+    def logpost_slow_fast(self, slow_params, fast_params) -> float:
+        return self.logpost_full(self.assemble(slow_params, fast_params))
+
+    def conditional_fast(self, slow_params):
+        ds = jnp.asarray(slow_params, dtype=float) - self.mu_s
+        mean = self.mu_f - self.P_ff_inv @ self.P_fs @ ds
+        log_peak = self.logpost_slow_fast(slow_params, mean)
+        return mean, self.P_ff_inv, float(log_peak)
+
+    def analytic_marginal_logl(self, slow_params) -> float:
+        mean, cov, log_peak = self.conditional_fast(slow_params)
+        _ = mean
+        sign, logdet = jnp.linalg.slogdet(cov)
+        if bool(sign <= 0):
+            raise ValueError("conditional covariance must be positive definite")
+        return float(log_peak + 0.5 * len(self.fast_names) * jnp.log(2.0 * jnp.pi) + 0.5 * logdet)
+
+    def logpost_joint_ordered(self, theta) -> float:
+        theta = jnp.asarray(theta, dtype=float)
+        ns = len(self.slow_names)
+        return self.logpost_slow_fast(theta[:ns], theta[ns:])
+
+    def freeze(self, slow_params) -> FastProblem:
+        slow_params = jnp.asarray(slow_params, dtype=float)
+        ds = slow_params - self.mu_s
+        gaussian_mean, gaussian_cov, gaussian_log_peak = self.conditional_fast(slow_params)
+        joint_lognorm = float(self.joint_lognorm)
+
+        def log_density(fast_params):
+            df = jnp.asarray(fast_params) - self.mu_f
+            quad = ds @ self.P_ss @ ds + 2.0 * ds @ self.P_sf @ df + df @ self.P_ff @ df
+            return joint_lognorm - 0.5 * quad
+
+        return FastProblem(
+            names=self.fast_names,
+            log_density=log_density,
+            bounds=self.fast_bounds,
+            reference=gaussian_mean,
+            metadata={
+                "slow_params": slow_params,
+                "gaussian_mean": gaussian_mean,
+                "gaussian_covariance": gaussian_cov,
+                "gaussian_log_peak": gaussian_log_peak,
+                "analytic_logz": lambda: self.analytic_marginal_logl(slow_params),
+            },
+        )
+
+
+def gaussian_from_samples(
+    samples,
+    weights,
+    param_names: Sequence[str],
+    slow_names: Sequence[str],
+    fast_names: Sequence[str],
+    *,
+    mean=None,
+    labels: Mapping[str, str] | None = None,
+    bounds: Mapping[str, tuple[float, float]] | None = None,
+    normalised: bool = False,
+    **kwargs,
+) -> GaussianCovModel:
+    samples = jnp.asarray(samples, dtype=float)
+    weights = jnp.asarray(weights, dtype=float)
+    weights = weights / jnp.sum(weights)
+    weighted_mean = weights @ samples
+    delta = samples - weighted_mean
+    denom = 1.0 - jnp.sum(weights**2)
+    covariance = (delta * weights[:, None]).T @ delta / denom
+    return GaussianCovModel(
+        mean=weighted_mean if mean is None else jnp.asarray(mean, dtype=float),
+        covariance=covariance,
+        param_names=param_names,
+        slow_names=slow_names,
+        fast_names=fast_names,
+        labels=labels,
+        bounds=bounds,
+        normalised=normalised,
+        **kwargs,
+    )
+
+
+def load_gaussian_from_chain(
+    chain_root: str,
+    slow_names: Sequence[str],
+    fast_names: Sequence[str],
+    *,
+    ignore_rows: float = 0.3,
+    **kwargs,
+) -> GaussianCovModel:
+    """Build a Gaussian model from a GetDist chain root."""
+
+    from getdist import loadMCSamples
+
+    names = list(slow_names) + list(fast_names)
+    samples = loadMCSamples(chain_root, settings={"ignore_rows": ignore_rows})
+    mean = jnp.array([samples.mean(name) for name in names], dtype=float)
+    covariance = samples.cov(names)
+    labels = {name: samples.getParamNames().parWithName(name).label for name in names}
+    return GaussianCovModel(
+        mean=mean,
+        covariance=covariance,
+        param_names=names,
+        slow_names=slow_names,
+        fast_names=fast_names,
+        labels=labels,
+        **kwargs,
+    )

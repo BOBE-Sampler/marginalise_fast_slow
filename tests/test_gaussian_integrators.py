@@ -1,0 +1,57 @@
+import numpy as np
+
+from marg_fast_slow import (
+    AnalyticGaussianIntegrator,
+    GaussHermiteIntegrator,
+    GaussianCovModel,
+    GridIntegrator,
+    LaplaceIntegrator,
+    LaplaceISIntegrator,
+    UniformGridIntegrator,
+)
+
+
+def make_model():
+    mean = np.array([0.2, -0.1, 0.3])
+    covariance = np.array(
+        [
+            [1.0, 0.25, -0.10],
+            [0.25, 0.7, 0.18],
+            [-0.10, 0.18, 0.5],
+        ]
+    )
+    return GaussianCovModel(
+        mean=mean,
+        covariance=covariance,
+        param_names=["s", "f0", "f1"],
+        slow_names=["s"],
+        fast_names=["f0", "f1"],
+        n_sigma_bounds=10.0,
+    )
+
+
+def test_gaussian_integrators_agree_with_analytic_reference():
+    problem = make_model().freeze(np.array([0.35]))
+    exact = AnalyticGaussianIntegrator().integrate(problem).logz
+
+    laplace = LaplaceIntegrator().integrate(problem).logz
+    gh = GaussHermiteIntegrator(n_nodes=9).integrate(problem).logz
+    grid = GridIntegrator(n_nodes=45).integrate(problem).logz
+    uniform_grid = UniformGridIntegrator(n_nodes=101).integrate(problem).logz
+    laplace_is = LaplaceISIntegrator(n_draws=4096, seed=11).integrate(problem).logz
+
+    assert abs(laplace - exact) < 1e-7
+    assert abs(gh - exact) < 1e-7
+    assert abs(grid - exact) < 5e-4
+    assert abs(uniform_grid - exact) < 5e-4
+    assert abs(laplace_is - exact) < 5e-3
+
+
+def test_laplace_is_reuses_common_random_numbers():
+    problem = make_model().freeze(np.array([0.35]))
+    integrator = LaplaceISIntegrator(n_draws=512, seed=123)
+    first = integrator.integrate(problem)
+    second = integrator.integrate(problem, state=first.state)
+
+    np.testing.assert_allclose(first.samples, second.samples)
+    assert first.logz == second.logz
