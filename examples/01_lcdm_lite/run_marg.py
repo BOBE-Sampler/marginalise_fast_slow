@@ -1,11 +1,13 @@
-"""Run the full LCDM + A_planck BOBE baseline."""
+"""Run BOBE on LCDM with the fast A_planck parameter marginalised."""
 
 from __future__ import annotations
 
 import os
 import time
 
-from marg_fast_slow.adapters.cobaya import load_cobaya_info
+from marg_fast_slow import GridIntegrator
+from marg_fast_slow.adapters.bobe import build_bobe_marginal_likelihood
+from marg_fast_slow.adapters.cobaya import CobayaJoint
 
 import config as cfg
 
@@ -18,21 +20,28 @@ def main() -> None:
     from getdist import MCSamples, loadMCSamples, plots
 
     os.makedirs(cfg.RESULTS_DIR, exist_ok=True)
-    info = load_cobaya_info(cfg.YAML, drop_params=cfg.DROP)
+    joint = CobayaJoint(cfg.YAML, cfg.SLOW, cfg.FAST, drop_params=cfg.DROP)
+    likelihood = build_bobe_marginal_likelihood(
+        joint,
+        GridIntegrator(n_nodes=129),
+        name=cfg.NAME,
+    )
     start = time.time()
     bobe = BOBE(
-        loglikelihood=info,
+        loglikelihood=likelihood,
         likelihood_name=cfg.NAME,
-        confidence_for_unbounded=0.9999995,
         resume=True,
         resume_file=os.path.join(cfg.RESULTS_DIR, cfg.NAME),
         save_dir=cfg.RESULTS_DIR,
         save=True,
         verbosity="INFO",
-        n_cobaya_init=8,
         n_sobol_init=32,
         optimizer="scipy",
-        gp_kwargs={"lengthscale_prior": None, "lengthscale_bounds": [1e-2, 4.0]},
+        gp_kwargs={
+            "lengthscale_prior": None,
+            "lengthscale_bounds": [1e-2, 4.0],
+            "noise": 1e-6,
+        },
         use_clf=True,
         clf_type="svm",
         seed=42,
@@ -64,9 +73,9 @@ def main() -> None:
         labels=list(likelihood.param_labels),
         weights=samples["weights"],
         ranges=dict(zip(likelihood.param_list, likelihood.param_bounds.T)),
-        label="BOBE full",
+        label="BOBE marginalised",
     )
-    print(f"full run finished in {(time.time() - start) / 60.0:.2f} min")
+    print(f"marginalised run finished in {(time.time() - start) / 60.0:.2f} min")
     print(f"saved BOBE chain -> {os.path.join(cfg.RESULTS_DIR, cfg.NAME)}.txt")
 
     plotter = plots.get_subplot_plotter(subplot_size=2.0)
@@ -82,11 +91,11 @@ def main() -> None:
             settings={"ignore_rows": cfg.MCMC_IGNORE_ROWS},
         )
         reference.label = "MCMC reference"
-        plot_samples.insert(0, reference)
-        filled.insert(0, False)
-        contour_colors.insert(0, "black")
-        contour_lws.insert(0, 1.6)
-        legend_labels.insert(0, reference.label)
+        plot_samples.append(reference)
+        filled.append(False)
+        contour_colors.append("black")
+        contour_lws.append(1.6)
+        legend_labels.append(reference.label)
     plotter.triangle_plot(
         plot_samples,
         params=list(cfg.SLOW),
@@ -95,7 +104,9 @@ def main() -> None:
         contour_lws=contour_lws,
         legend_labels=legend_labels,
     )
-    plot_name = f"{cfg.NAME}_vs_mcmc.pdf" if cfg.MCMC_CHAIN_ROOT is not None else f"{cfg.NAME}.pdf"
+    plot_name = (
+        f"{cfg.NAME}_vs_mcmc.pdf" if cfg.MCMC_CHAIN_ROOT is not None else f"{cfg.NAME}.pdf"
+    )
     plot_path = os.path.join(cfg.RESULTS_DIR, plot_name)
     plotter.export(plot_path)
     print(f"saved plot -> {plot_path}")
