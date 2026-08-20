@@ -1,4 +1,4 @@
-"""Gaussian covariance-model utilities."""
+"""Likelihood and model helpers."""
 
 from __future__ import annotations
 
@@ -8,8 +8,9 @@ from dataclasses import dataclass
 import jax.numpy as jnp
 import numpy as np
 
+from marg_fast_slow.integrators.base import FastIntegrator
+from marg_fast_slow.types import FastProblem, FastSlowModel, IntegratorState, MarginalResult
 from marg_fast_slow.utils import bounds_from_mapping, ensure_bounds
-from marg_fast_slow.types import FastProblem
 
 
 @dataclass
@@ -187,6 +188,31 @@ class GaussianCovModel:
                 "analytic_logz": lambda: self.analytic_marginal_logl(slow_params),
             },
         )
+
+
+@dataclass
+class MarginalizedLogLikelihood:
+    """Callable slow-only likelihood from a fast/slow model and integrator."""
+
+    model: FastSlowModel
+    integrator: FastIntegrator
+    keep_state: bool = True
+
+    def __post_init__(self) -> None:
+        self.state: IntegratorState | None = None
+        self.last_result: MarginalResult | None = None
+
+    def evaluate(self, slow_params) -> MarginalResult:
+        problem = self.model.freeze(jnp.asarray(slow_params, dtype=float))
+        state = self.state if self.keep_state else None
+        result = self.integrator.integrate(problem, state=state)
+        if self.keep_state:
+            self.state = result.state
+        self.last_result = result
+        return result
+
+    def __call__(self, slow_params) -> float:
+        return float(self.evaluate(slow_params).logz)
 
 
 def gaussian_from_samples(

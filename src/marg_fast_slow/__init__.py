@@ -19,13 +19,13 @@ from .integrators.base import (  # noqa: E402
 from .integrators.laplace import LaplaceIntegrator, LaplaceISIntegrator  # noqa: E402
 from .integrators.nested import NautilusIntegrator  # noqa: E402
 from .integrators.vegas import VegasIntegrator  # noqa: E402
-from .likelihoods.gaussian import (  # noqa: E402
+from .likelihoods import (  # noqa: E402
     GaussianCovModel,
+    MarginalizedLogLikelihood,
     gaussian_from_samples,
     load_gaussian_from_chain,
     load_gaussian_from_covmat,
 )
-from .likelihoods.marginalized import MarginalizedLogLikelihood  # noqa: E402
 from .resampling import (  # noqa: E402
     ResamplingResult,
     resample_joint_posterior,

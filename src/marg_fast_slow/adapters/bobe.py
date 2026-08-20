@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from marg_fast_slow.likelihoods.marginalized import MarginalizedLogLikelihood
+from marg_fast_slow.likelihoods import MarginalizedLogLikelihood
 
 
 def _require_bobe():
@@ -65,4 +65,3 @@ def build_bobe_gaussian_joint_likelihood(
         name=name,
         minus_inf=minus_inf,
     )
-
