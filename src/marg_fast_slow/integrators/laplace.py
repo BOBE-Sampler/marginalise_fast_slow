@@ -28,9 +28,22 @@ class LaplaceIntegrator(FastIntegrator):
 
     method = "laplace"
 
-    def __init__(self, *, maxiter: int = 1000, hessian_floor: float = 1e-10) -> None:
+    def __init__(
+        self,
+        *,
+        maxiter: int = 1000,
+        hessian_floor: float = 1e-10,
+        ftol: float | None = None,
+        gtol: float | None = None,
+        coordinate_scale: bool = True,
+        curvature_floor: float = 1e-12,
+    ) -> None:
         self.maxiter = int(maxiter)
         self.hessian_floor = float(hessian_floor)
+        self.ftol = ftol
+        self.gtol = gtol
+        self.coordinate_scale = bool(coordinate_scale)
+        self.curvature_floor = float(curvature_floor)
 
     def integrate(
         self,
@@ -43,6 +56,10 @@ class LaplaceIntegrator(FastIntegrator):
             initial=initial,
             maxiter=self.maxiter,
             hessian_floor=self.hessian_floor,
+            ftol=self.ftol,
+            gtol=self.gtol,
+            coordinate_scale=self.coordinate_scale,
+            curvature_floor=self.curvature_floor,
         )
         logz = float(
             fit.logp
@@ -80,8 +97,19 @@ class LaplaceISIntegrator(LaplaceIntegrator):
         use_common_randoms: bool = True,
         maxiter: int = 1000,
         hessian_floor: float = 1e-10,
+        ftol: float | None = None,
+        gtol: float | None = None,
+        coordinate_scale: bool = True,
+        curvature_floor: float = 1e-12,
     ) -> None:
-        super().__init__(maxiter=maxiter, hessian_floor=hessian_floor)
+        super().__init__(
+            maxiter=maxiter,
+            hessian_floor=hessian_floor,
+            ftol=ftol,
+            gtol=gtol,
+            coordinate_scale=coordinate_scale,
+            curvature_floor=curvature_floor,
+        )
         self.n_draws = int(n_draws)
         self.seed = int(seed)
         self.covariance_scale = float(covariance_scale)
@@ -105,11 +133,17 @@ class LaplaceISIntegrator(LaplaceIntegrator):
         )
         standard_normals = metadata.get("standard_normals") if self.use_common_randoms else None
         if standard_normals is None or jnp.shape(standard_normals) != (self.n_draws, problem.dim):
-            samples, standard_normals = proposal.sample(key, self.n_draws)
+            if self.use_common_randoms:
+                draw_key = key
+                next_key = key
+            else:
+                next_key, draw_key = jax.random.split(key)
+            samples, standard_normals = proposal.sample(draw_key, self.n_draws)
             if self.use_common_randoms:
                 metadata["standard_normals"] = standard_normals
         else:
             samples = proposal.standard_to_physical(standard_normals)
+            next_key = key
 
         logp = problem.evaluate_batch(samples)
         inside = (
@@ -138,7 +172,7 @@ class LaplaceISIntegrator(LaplaceIntegrator):
         next_state = IntegratorState(
             mode=mode,
             covariance=covariance,
-            random_key=key,
+            random_key=next_key,
             draws=samples,
             metadata=metadata,
         )

@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import jax.numpy as jnp
+import numpy as np
 
 from marg_fast_slow.utils import bounds_from_mapping, ensure_bounds
 from marg_fast_slow.types import FastProblem
@@ -118,6 +119,37 @@ class GaussianCovModel:
         log_peak = self.logpost_slow_fast(slow_params, mean)
         return mean, self.P_ff_inv, float(log_peak)
 
+    def optimizer_coordinates(self, slow_params, slow_names, fast_bounds=None):
+        """Return conditional mean and marginal scales for a bounded optimizer.
+
+        ``slow_names`` may contain parameters absent from the reference Gaussian.
+        This lets an LCDM preconditioner be reused by cosmological extensions as
+        long as all of its original slow parameters are still present.
+        """
+
+        slow_names = tuple(slow_names)
+        missing = set(self.slow_names) - set(slow_names)
+        if missing:
+            raise ValueError(
+                "model is missing preconditioner slow parameters: "
+                f"{sorted(missing)}"
+            )
+        slow_params = jnp.asarray(slow_params, dtype=float)
+        if slow_params.shape != (len(slow_names),):
+            raise ValueError("slow_params shape must match slow_names")
+        shared_slow = slow_params[
+            jnp.asarray([slow_names.index(name) for name in self.slow_names])
+        ]
+        mean, covariance, _ = self.conditional_fast(shared_slow)
+        scale = jnp.sqrt(jnp.clip(jnp.diag(covariance), 1.0e-300))
+        if fast_bounds is not None:
+            bounds = ensure_bounds(fast_bounds, ndim=len(self.fast_names))
+            width = bounds[:, 1] - bounds[:, 0]
+            margin = 1.0e-8 * width
+            mean = jnp.clip(mean, bounds[:, 0] + margin, bounds[:, 1] - margin)
+            scale = jnp.minimum(scale, width)
+        return mean, scale
+
     def analytic_marginal_logl(self, slow_params) -> float:
         mean, cov, log_peak = self.conditional_fast(slow_params)
         _ = mean
@@ -207,6 +239,75 @@ def load_gaussian_from_chain(
     mean = jnp.array([samples.mean(name) for name in names], dtype=float)
     covariance = samples.cov(names)
     labels = {name: samples.getParamNames().parWithName(name).label for name in names}
+    return GaussianCovModel(
+        mean=mean,
+        covariance=covariance,
+        param_names=names,
+        slow_names=slow_names,
+        fast_names=fast_names,
+        labels=labels,
+        **kwargs,
+    )
+
+
+def load_gaussian_from_covmat(
+    covmat_file: str,
+    chain_root: str,
+    slow_names: Sequence[str],
+    fast_names: Sequence[str],
+    *,
+    rename: Mapping[str, str] | None = None,
+    ignore_rows: float = 0.3,
+    **kwargs,
+) -> GaussianCovModel:
+    """Build a named Gaussian from a CosmoMC/Cobaya covariance and chain mean."""
+
+    from getdist import loadMCSamples
+
+    with open(covmat_file, encoding="utf-8") as handle:
+        header = handle.readline().strip()
+    if not header.startswith("#"):
+        raise ValueError(f"covariance file has no parameter header: {covmat_file}")
+
+    source_names = header[1:].split()
+    covariance = np.atleast_2d(np.loadtxt(covmat_file))
+    if covariance.shape != (len(source_names), len(source_names)):
+        raise ValueError("covariance shape does not match its parameter header")
+
+    rename = dict(rename or {})
+    target_names = [rename.get(name, name) for name in source_names]
+    if len(set(target_names)) != len(target_names):
+        raise ValueError("renaming produces duplicate covariance parameter names")
+
+    names = list(slow_names) + list(fast_names)
+    missing = set(names) - set(target_names)
+    if missing:
+        raise KeyError(f"parameters missing from covariance: {sorted(missing)}")
+    indices = [target_names.index(name) for name in names]
+    covariance = covariance[np.ix_(indices, indices)]
+
+    samples = loadMCSamples(
+        chain_root,
+        no_cache=True,
+        settings={"ignore_rows": ignore_rows},
+    )
+    chain_names = samples.getParamNames().list()
+    source_for_target = {
+        target_names[index]: source_names[index] for index in range(len(source_names))
+    }
+    missing = {
+        source_for_target[name] for name in names if source_for_target[name] not in chain_names
+    }
+    if missing:
+        raise KeyError(f"parameters missing from reference chain: {sorted(missing)}")
+    mean = np.asarray(
+        [samples.mean(source_for_target[name]) for name in names],
+        dtype=float,
+    )
+    labels = {
+        name: samples.getParamNames().parWithName(source_for_target[name]).label
+        for name in names
+    }
     return GaussianCovModel(
         mean=mean,
         covariance=covariance,

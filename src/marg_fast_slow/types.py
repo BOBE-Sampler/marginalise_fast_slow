@@ -13,6 +13,7 @@ from .utils import bounds_midpoint, ensure_bounds
 Array = Any
 LogDensity = Callable[[Array], Array]
 BatchLogDensity = Callable[[Array], Array]
+ValueAndGradient = Callable[[Array], tuple[Array, Array]]
 
 
 @dataclass(slots=True)
@@ -27,7 +28,9 @@ class FastProblem:
     log_density: LogDensity
     bounds: Array | None = None
     reference: Array | None = None
+    coordinate_scale: Array | None = None
     batch_log_density: BatchLogDensity | None = None
+    value_and_gradient: ValueAndGradient | None = None
     gradient: Callable[[Array], Array] | None = None
     hessian: Callable[[Array], Array] | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
@@ -43,6 +46,13 @@ class FastProblem:
         if reference.shape != (len(self.names),):
             raise ValueError("reference must have shape (n_fast,)")
         object.__setattr__(self, "reference", reference)
+        if self.coordinate_scale is not None:
+            coordinate_scale = jnp.asarray(self.coordinate_scale, dtype=float)
+            if coordinate_scale.shape != (len(self.names),):
+                raise ValueError("coordinate_scale must have shape (n_fast,)")
+            if not bool(jnp.all(jnp.isfinite(coordinate_scale) & (coordinate_scale > 0.0))):
+                raise ValueError("coordinate_scale must be finite and positive")
+            object.__setattr__(self, "coordinate_scale", coordinate_scale)
 
     @property
     def dim(self) -> int:
@@ -96,7 +106,11 @@ class IntegratorState:
 
 @dataclass(slots=True)
 class MarginalResult:
-    """Result returned by every fast-space integrator."""
+    """Result returned by every fast-space integrator.
+
+    When present, ``samples`` and ``log_weights`` describe weighted draws from
+    the normalized fast conditional up to an arbitrary additive weight constant.
+    """
 
     logz: float
     method: str

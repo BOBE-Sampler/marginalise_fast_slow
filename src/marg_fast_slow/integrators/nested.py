@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 
+import jax
 import numpy as np
 
 from marg_fast_slow.types import FastProblem, IntegratorState, MarginalResult
@@ -72,6 +73,19 @@ class NautilusIntegrator(FastIntegrator):
             points = np.atleast_2d(points)
             return np.asarray(problem.evaluate_batch(points[:, : problem.dim]), dtype=float)
 
+        seed = self.seed
+        next_key = state.random_key if state is not None else None
+        if next_key is not None:
+            next_key, seed_key = jax.random.split(next_key)
+            seed = int(
+                jax.random.randint(
+                    seed_key,
+                    (),
+                    minval=0,
+                    maxval=np.iinfo(np.int32).max,
+                )
+            )
+
         sampler = Sampler(
             prior_transform,
             log_likelihood,
@@ -79,7 +93,7 @@ class NautilusIntegrator(FastIntegrator):
             n_live=self.n_live,
             n_batch=self.n_batch,
             vectorized=True,
-            seed=self.seed,
+            seed=seed,
         )
         sampler.run(
             n_eff=self.n_eff,
@@ -90,13 +104,14 @@ class NautilusIntegrator(FastIntegrator):
         samples = np.asarray(samples)[:, : problem.dim]
         logz_err = float(getattr(sampler, "log_z_err", float("nan")))
         next_state = IntegratorState(
-            random_key=state.random_key if state is not None else None,
+            random_key=next_key,
             metadata=dict(state.metadata) if state is not None else {},
         )
         diagnostics = {
             "n_like": int(sampler.n_like),
             "n_live": self.n_live,
             "n_eff_target": self.n_eff,
+            "seed": seed,
             "n_posterior_samples": int(len(samples)),
             "log_box_volume": log_volume,
             "nautilus_logz": float(sampler.log_z),

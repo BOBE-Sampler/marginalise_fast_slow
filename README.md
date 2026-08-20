@@ -11,6 +11,11 @@ small core API:
 JAX is a core dependency and is used for differentiation and vectorised
 evaluation where possible.  BOBE and Cobaya integrations are optional.
 
+Likelihood examples use a conditional Gaussian from an LCDM reference covariance
+as their default optimizer preconditioner when one is configured. The target
+likelihood is always optimized and its local Hessian defines the final Laplace
+proposal. Missing reference data selects local-Hessian optimizer scaling.
+
 ## Installation
 
 From this repository:
@@ -54,11 +59,9 @@ logz = likelihood(np.array([0.2]))
 ## Examples
 
 - `examples/01_lcdm_lite`: Planck-lite LCDM with one fast calibration parameter.
-- `examples/02_actlite_nrun`: ACTlite Gaussian covariance approximation.
-- `examples/03_camspec_desi`: CamSpec/DESI JAX likelihood example.
-- `examples/04_clipy_planck`: clipy Planck likelihood example.
-- `examples/05_spt_candl`: SPT/candl example.
-- `examples/06_cpl`: CPL dark-energy extension.
+- `examples/02_camspec_desi`: high-l CamSpec TTTEEE + DESI with JAX fast marginalisation.
+- `examples/03_clipy_planck`: Planck plik TTTEEE with 21D clipy nuisance marginalisation.
+- `examples/04_spt_candl`: SPT/candl example.
 
 Each example README lists only the external packages and data needed by that
 example.

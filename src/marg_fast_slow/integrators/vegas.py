@@ -8,6 +8,7 @@ import numpy as np
 
 from marg_fast_slow.optimization import fit_laplace
 from marg_fast_slow.types import FastProblem, IntegratorState, MarginalResult
+from marg_fast_slow.utils import cholesky_with_jitter
 
 from .base import FastIntegrator
 
@@ -16,8 +17,9 @@ class VegasIntegrator(FastIntegrator):
     """Adaptive VEGAS estimate of a bounded fast-space integral.
 
     The third-party :mod:`vegas` package is intentionally imported only when
-    this method is used.  The integrand is shifted by the MAP log density so
-    its values remain well scaled while VEGAS adapts its map.
+    this method is used. By default the integral is evaluated in full-rank
+    Laplace-whitened coordinates, which removes correlations before VEGAS
+    adapts its axis-separable map.
     """
 
     method = "vegas"
@@ -29,11 +31,25 @@ class VegasIntegrator(FastIntegrator):
         n_iterations: int = 8,
         warmup_iterations: int = 2,
         maxiter: int = 1_000,
+        whiten: bool = True,
+        span: float = 4.0,
+        hessian_floor: float = 1e-10,
+        ftol: float | None = None,
+        gtol: float | None = None,
+        coordinate_scale: bool = True,
     ) -> None:
         self.n_evals = int(n_evals)
         self.n_iterations = int(n_iterations)
         self.warmup_iterations = int(warmup_iterations)
         self.maxiter = int(maxiter)
+        self.whiten = bool(whiten)
+        self.span = float(span)
+        self.hessian_floor = float(hessian_floor)
+        self.ftol = ftol
+        self.gtol = gtol
+        self.coordinate_scale = bool(coordinate_scale)
+        if self.span <= 0.0:
+            raise ValueError("span must be positive")
 
     def integrate(
         self,
@@ -53,15 +69,51 @@ class VegasIntegrator(FastIntegrator):
             ) from error
 
         initial = state.mode if state is not None and state.mode is not None else None
-        fit = fit_laplace(problem, initial=initial, maxiter=self.maxiter)
+        fit = fit_laplace(
+            problem,
+            initial=initial,
+            maxiter=self.maxiter,
+            hessian_floor=self.hessian_floor,
+            ftol=self.ftol,
+            gtol=self.gtol,
+            coordinate_scale=self.coordinate_scale,
+        )
         shift = float(fit.logp)
         bounds = np.asarray(problem.bounds, dtype=float)
-        integrator = vegas.Integrator(bounds.tolist())
+        if self.whiten:
+            transform, transform_jitter = cholesky_with_jitter(fit.covariance)
+            vegas_bounds = [[-self.span, self.span]] * problem.dim
+            log_jacobian = float(np.sum(np.log(np.abs(np.diag(transform)))))
+        else:
+            transform = np.eye(problem.dim)
+            transform_jitter = 0.0
+            vegas_bounds = bounds.tolist()
+            log_jacobian = 0.0
+        integrator = vegas.Integrator(vegas_bounds)
+        n_points = 0
+        n_inside = 0
 
         @vegas.batchintegrand
         def integrand(points):
-            values = np.asarray(problem.evaluate_batch(points), dtype=float)
-            return np.exp(np.clip(values - shift, -745.0, 700.0))
+            nonlocal n_points, n_inside
+            points = np.asarray(points, dtype=float)
+            physical = fit.mode + points @ transform.T if self.whiten else points
+            inside = np.all(
+                (physical >= bounds[:, 0]) & (physical <= bounds[:, 1]),
+                axis=1,
+            )
+            values = np.full(len(physical), -np.inf)
+            if np.any(inside):
+                values[inside] = np.asarray(
+                    problem.evaluate_batch(physical[inside]),
+                    dtype=float,
+                )
+            n_points += len(points)
+            n_inside += int(np.sum(inside))
+            return np.array(
+                np.where(inside, np.exp(np.clip(values - shift, -745.0, 700.0)), 0.0),
+                copy=True,
+            )
 
         if self.warmup_iterations:
             integrator(integrand, neval=self.n_evals, nitn=self.warmup_iterations)
@@ -69,7 +121,7 @@ class VegasIntegrator(FastIntegrator):
         if estimate.mean <= 0.0 or not np.isfinite(estimate.mean):
             logz, logz_err = float("-inf"), float("inf")
         else:
-            logz = float(shift + math.log(estimate.mean))
+            logz = float(shift + log_jacobian + math.log(estimate.mean))
             logz_err = float(estimate.sdev / estimate.mean)
 
         next_state = IntegratorState(
@@ -85,6 +137,11 @@ class VegasIntegrator(FastIntegrator):
             "warmup_iterations": self.warmup_iterations,
             "n_evals": int(self.n_evals * (self.n_iterations + self.warmup_iterations)),
             "log_density_shift": shift,
+            "whitened": self.whiten,
+            "whitened_span": self.span if self.whiten else None,
+            "transform_log_jacobian": log_jacobian,
+            "transform_cholesky_jitter": transform_jitter,
+            "in_box_fraction": float(n_inside / n_points) if n_points else float("nan"),
             "vegas_chi2_ndf": float(estimate.chi2 / estimate.dof)
             if estimate.dof > 0
             else float("nan"),
