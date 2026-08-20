@@ -1,4 +1,4 @@
-"""Planck plik TTTEEE fast-space model backed by clipy."""
+"""Planck plik TTTEEE plus low-ell fast-space model backed by clipy."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def default_cosmo_to_camb(slow: Mapping[str, float], lmax: int):
 
 
 def load_reference_samples(config):
-    """Return the PLA chain with nuisance columns renamed for clipy."""
+    """Return the configured reference chain with clipy parameter names."""
 
     from getdist import MCSamples, loadMCSamples
 
@@ -52,7 +52,21 @@ def load_reference_samples(config):
     source_names = source.getParamNames().list()
     inverse_rename = {target: original for original, target in config.RENAME.items()}
     names = list(config.SLOW) + list(config.FAST)
-    columns = [source_names.index(inverse_rename.get(name, name)) for name in names]
+    aliases = getattr(config, "REFERENCE_PARAMETER_ALIASES", {})
+
+    def source_column(name: str) -> int:
+        candidates = [name]
+        candidates.extend(aliases.get(name, ()))
+        if name in inverse_rename:
+            candidates.append(inverse_rename[name])
+        for candidate in candidates:
+            if candidate in source_names:
+                return source_names.index(candidate)
+        raise ValueError(
+            f"reference chain has no column for {name!r}; tried {candidates}"
+        )
+
+    columns = [source_column(name) for name in names]
     labels = list(config.SLOW_LABELS) + list(config.FAST_LABELS)
     ranges = {name: config.PARAMETER_BOUNDS[name] for name in names}
     return MCSamples(
@@ -61,17 +75,21 @@ def load_reference_samples(config):
         names=names,
         labels=labels,
         ranges=ranges,
-        label="Planck PLA TTTEEE reference",
+        label=getattr(
+            config,
+            "REFERENCE_LABEL",
+            "Planck TTTEEE+lowT+lowE reference",
+        ),
         sampler="mcmc",
     )
 
 
 class ClipyPlanckModel:
-    """Freeze a cosmology into the bounded 21D plik TTTEEE nuisance space."""
+    """Freeze a cosmology into the bounded 21D Planck nuisance space."""
 
     def __init__(
         self,
-        clik_file: str,
+        clik_files: Mapping[str, str],
         slow_names: Sequence[str],
         fast_names: Sequence[str],
         slow_bounds,
@@ -91,8 +109,18 @@ class ClipyPlanckModel:
     ) -> None:
         import clipy
 
-        self.likelihood = clipy.clik(clik_file)
-        self.likelihood.set_priors(extra_priors, std=True)
+        if not clik_files:
+            raise ValueError("at least one clipy likelihood file is required")
+        self.likelihoods = {
+            name: clipy.clik(filename) for name, filename in clik_files.items()
+        }
+        if "highl" not in self.likelihoods:
+            raise ValueError("clik_files must contain the highl likelihood")
+        # Foreground and calibration priors belong to the joint likelihood and
+        # must be counted once, not once per clik component.
+        self.likelihoods["highl"].set_priors(extra_priors, std=True)
+        # Retain the old attribute for callers that inspect the high-ell object.
+        self.likelihood = self.likelihoods["highl"]
         self.slow_names = tuple(slow_names)
         self.fast_names = tuple(fast_names)
         self.slow_labels = tuple(slow_labels or slow_names)
@@ -104,7 +132,9 @@ class ClipyPlanckModel:
         self.preconditioner = preconditioner
         self.fixed_nuisance = dict(fixed_nuisance)
         self.batch_size = int(batch_size)
-        self.gradient_step = float(gradient_step_fraction) * self.finite_difference_scale
+        self.gradient_step = (
+            float(gradient_step_fraction) * self.finite_difference_scale
+        )
         self.hessian_step = float(hessian_step_fraction) * self.finite_difference_scale
         expected_shape = (len(self.fast_names),)
         if self.reference.shape != expected_shape:
@@ -127,7 +157,12 @@ class ClipyPlanckModel:
         if gradient_step_fraction <= 0.0 or hessian_step_fraction <= 0.0:
             raise ValueError("finite-difference fractions must be positive")
 
-        all_nuisance = set(self.likelihood.extra_parameter_names)
+        all_nuisance = set().union(
+            *(
+                set(likelihood.extra_parameter_names)
+                for likelihood in self.likelihoods.values()
+            )
+        )
         missing = all_nuisance - set(self.fast_names) - set(self.fixed_nuisance)
         extra = set(self.fast_names) - all_nuisance
         if missing:
@@ -135,22 +170,28 @@ class ClipyPlanckModel:
         if extra:
             raise ValueError(f"unknown clipy fast parameters: {sorted(extra)}")
 
-        lmax = np.asarray(self.likelihood.lmax)
-        self._data_lmax = int(np.max(lmax))
+        self._data_lmax = max(
+            int(np.max(np.asarray(likelihood.lmax)))
+            for likelihood in self.likelihoods.values()
+        )
         self._camb_lmax = self._data_lmax + int(lmax_padding)
         self._theory_cache: dict[bytes, jax.Array] = {}
         self._fixed_items = tuple(self.fixed_nuisance.items())
         self._build_fast_likelihood()
 
     def _build_fast_likelihood(self) -> None:
-        likelihood = self.likelihood
+        likelihoods = tuple(self.likelihoods.values())
         fast_names = self.fast_names
         fixed_items = self._fixed_items
 
         def log_density(theory, fast):
             nuisance = {name: fast[index] for index, name in enumerate(fast_names)}
             nuisance.update(fixed_items)
-            return likelihood(theory, nuisance)
+            return jnp.sum(
+                jnp.stack(
+                    tuple(likelihood(theory, nuisance) for likelihood in likelihoods)
+                )
+            )
 
         gradient = jax.jacfwd(log_density, argnums=1)
         self._log_density = jax.jit(log_density)
@@ -163,6 +204,20 @@ class ClipyPlanckModel:
 
         self._value_and_gradient = value_and_gradient
         self._batch_log_density = jax.jit(jax.vmap(log_density, in_axes=(None, 0)))
+
+    def component_loglikes(self, slow_params, fast_params) -> dict[str, float]:
+        """Evaluate each Planck component, including priors only on highl."""
+
+        theory = self.theory_cls(slow_params)
+        fast = np.asarray(fast_params, dtype=float)
+        if fast.shape != (len(self.fast_names),):
+            raise ValueError("fast_params must have shape (n_fast,)")
+        nuisance = dict(zip(self.fast_names, fast, strict=True))
+        nuisance.update(self.fixed_nuisance)
+        return {
+            name: float(likelihood(theory, nuisance))
+            for name, likelihood in self.likelihoods.items()
+        }
 
     def _slow_dict(self, slow_params) -> dict[str, float]:
         values = np.asarray(slow_params, dtype=float)
@@ -302,17 +357,20 @@ def load_preconditioner(config):
             ignore_rows=config.REFERENCE_IGNORE_ROWS,
         )
     except (FileNotFoundError, OSError) as error:
-        print(f"clipy LCDM covariance unavailable ({error}); using local-Hessian scaling")
+        print(
+            f"clipy LCDM covariance unavailable ({error}); "
+            "using local-Hessian scaling"
+        )
         return None
     print(f"loaded clipy LCDM optimizer covariance from {covmat}")
     return preconditioner
 
 
 def build_model(config, *, use_preconditioner: bool = True) -> ClipyPlanckModel:
-    """Build the configured clipy TTTEEE model."""
+    """Build the configured clipy TTTEEE+lowT+lowE model."""
 
     return ClipyPlanckModel(
-        config.CLIK_FILE,
+        config.CLIK_FILES,
         config.SLOW,
         config.FAST,
         config.SLOW_BOUNDS,

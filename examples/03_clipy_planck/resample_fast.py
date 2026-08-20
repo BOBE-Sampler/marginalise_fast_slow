@@ -1,4 +1,4 @@
-"""Recover the plik TTTEEE nuisance posterior from a stored BOBE chain."""
+"""Recover the Planck TTTEEE+lowT+lowE nuisance posterior from BOBE."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Configuration for Planck 2018 high-ell plik TTTEEE through clipy."""
+"""Configuration for Planck 2018 TTTEEE+lowT+lowE through clipy."""
 
 from __future__ import annotations
 
@@ -11,15 +11,27 @@ from marg_fast_slow import LaplaceISIntegrator
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-CLIK_RELATIVE_PATH = os.path.join(
-    "data",
-    "planck_2018",
-    "baseline",
-    "plc_3.0",
-    "hi_l",
-    "plik",
-    "plik_rd12_HM_v22b_TTTEEE.clik",
-)
+PLANCK_DATA_ROOT = os.path.join("data", "planck_2018", "baseline", "plc_3.0")
+CLIK_RELATIVE_PATHS = {
+    "highl": os.path.join(
+        PLANCK_DATA_ROOT,
+        "hi_l",
+        "plik",
+        "plik_rd12_HM_v22b_TTTEEE.clik",
+    ),
+    "lowT": os.path.join(
+        PLANCK_DATA_ROOT,
+        "low_l",
+        "commander",
+        "commander_dx12_v3_2_29.clik",
+    ),
+    "lowE": os.path.join(
+        PLANCK_DATA_ROOT,
+        "low_l",
+        "simall",
+        "simall_100x143_offlike5_EE_Aplanck_B.clik",
+    ),
+}
 COBAYA_PACKAGE_ROOTS = (
     "/Users/amk_1/Library/CloudStorage/OneDrive-SwanseaUniversity/Codes/"
     "QuintessenceAS/cobaya_packages",
@@ -27,24 +39,38 @@ COBAYA_PACKAGE_ROOTS = (
 )
 
 
-def resolve_clik_file() -> str:
-    paths = [os.path.join(root, CLIK_RELATIVE_PATH) for root in COBAYA_PACKAGE_ROOTS]
-    for path in paths:
-        if os.path.exists(path):
-            return path
-    raise FileNotFoundError("Planck plik TTTEEE data not found; tried:\n  " + "\n  ".join(paths))
+def resolve_clik_files() -> dict[str, str]:
+    resolved = {}
+    missing = []
+    for name, relative_path in CLIK_RELATIVE_PATHS.items():
+        candidates = [
+            os.path.join(root, relative_path) for root in COBAYA_PACKAGE_ROOTS
+        ]
+        for path in candidates:
+            if os.path.exists(path):
+                resolved[name] = path
+                break
+        else:
+            missing.append(f"{name}:\n  " + "\n  ".join(candidates))
+    if missing:
+        raise FileNotFoundError(
+            "Planck clik data not found; tried:\n  " + "\n  ".join(missing)
+        )
+    return resolved
 
 
-CLIK_FILE = resolve_clik_file()
-REFERENCE_DIRECTORY = os.path.join(HERE, "chains", "reference_plikHM_TTTEEE")
-REFERENCE_CHAIN_ROOT = os.path.join(REFERENCE_DIRECTORY, "base_plikHM_TTTEEE")
+CLIK_FILES = resolve_clik_files()
+REFERENCE_DIRECTORY = os.path.join(HERE, "chains", "Clipy_Planck_lowl")
+REFERENCE_CHAIN_ROOT = os.path.join(REFERENCE_DIRECTORY, "Clipy_Planck_lowl")
+REFERENCE_LABEL = "Planck TTTEEE+lowT+lowE reference"
+REFERENCE_PARAMETER_ALIASES = {
+    "omegabh2": ("ombh2",),
+    "omegach2": ("omch2",),
+    "theta": ("theta_MC_100",),
+}
 REFERENCE_IGNORE_ROWS = 0.3
 PRECONDITIONER_CHAIN_ROOT = REFERENCE_CHAIN_ROOT
-PRECONDITIONER_COVMAT = os.path.join(
-    REFERENCE_DIRECTORY,
-    "dist",
-    "base_plikHM_TTTEEE.covmat",
-)
+PRECONDITIONER_COVMAT = f"{REFERENCE_CHAIN_ROOT}.covmat"
 
 SLOW = ("omegabh2", "omegach2", "theta", "tau", "ns", "logA")
 SLOW_LABELS = (
@@ -65,7 +91,7 @@ SLOW_BOUNDS = np.array(
         [2.92, 3.42],
     ]
 )
-SLOW_REFERENCE = np.array([0.02253, 0.1186, 1.04108, 0.12, 0.970, 3.17])
+SLOW_REFERENCE = np.array([0.02237, 0.1200, 1.04092, 0.0544, 0.9649, 3.044])
 
 FAST_BOUNDS_BY_NAME = {
     "A_cib_217": (0.0, 200.0),
@@ -159,15 +185,30 @@ EXTRA_PRIORS = {
     ("ksz_norm", "A_sz"): ("linear combination", [1.0, 1.6], 9.5, 9.0),
 }
 RENAME = {
-    "acib217": "A_cib_217", "xi": "xi_sz_cib", "asz143": "A_sz",
-    "aps100": "ps_A_100_100", "aps143": "ps_A_143_143",
-    "aps143217": "ps_A_143_217", "aps217": "ps_A_217_217", "aksz": "ksz_norm",
-    "kgal100": "gal545_A_100", "kgal143": "gal545_A_143",
-    "kgal143217": "gal545_A_143_217", "kgal217": "gal545_A_217",
-    "galfTE100": "galf_TE_A_100", "galfTE100143": "galf_TE_A_100_143",
-    "galfTE100217": "galf_TE_A_100_217", "galfTE143": "galf_TE_A_143",
-    "galfTE143217": "galf_TE_A_143_217", "galfTE217": "galf_TE_A_217",
-    "cal0": "calib_100T", "cal2": "calib_217T", "calPlanck": "A_planck",
+    "ombh2": "omegabh2",
+    "omch2": "omegach2",
+    "theta_MC_100": "theta",
+    "acib217": "A_cib_217",
+    "xi": "xi_sz_cib",
+    "asz143": "A_sz",
+    "aps100": "ps_A_100_100",
+    "aps143": "ps_A_143_143",
+    "aps143217": "ps_A_143_217",
+    "aps217": "ps_A_217_217",
+    "aksz": "ksz_norm",
+    "kgal100": "gal545_A_100",
+    "kgal143": "gal545_A_143",
+    "kgal143217": "gal545_A_143_217",
+    "kgal217": "gal545_A_217",
+    "galfTE100": "galf_TE_A_100",
+    "galfTE100143": "galf_TE_A_100_143",
+    "galfTE100217": "galf_TE_A_100_217",
+    "galfTE143": "galf_TE_A_143",
+    "galfTE143217": "galf_TE_A_143_217",
+    "galfTE217": "galf_TE_A_217",
+    "cal0": "calib_100T",
+    "cal2": "calib_217T",
+    "calPlanck": "A_planck",
 }
 
 PARAMETER_BOUNDS = dict(zip(SLOW, map(tuple, SLOW_BOUNDS), strict=True))
@@ -190,7 +231,7 @@ INTEGRATOR = LaplaceISIntegrator(
     coordinate_scale=True,
 )
 
-NAME = f"clipy_plik_ttteee_lcdm_{INTEGRATOR.method}"
+NAME = f"clipy_plik_ttteee_lowl_lcdm_{INTEGRATOR.method}"
 RESULTS_DIR = os.path.join(HERE, "results")
 
 RUN_FAST_RESAMPLING = False

@@ -1,4 +1,4 @@
-"""Run BOBE on LCDM after marginalising the plik TTTEEE nuisance space."""
+"""Run BOBE after marginalising the Planck TTTEEE+lowT+lowE nuisance space."""
 
 from __future__ import annotations
 
@@ -29,8 +29,9 @@ def main() -> None:
     )
 
     print(
-        "=== BOBE: Planck high-ell plik TTTEEE "
-        f"({cfg.INTEGRATOR.method}, {len(cfg.FAST)} marginalised nuisance parameters) ==="
+        "=== BOBE: Planck plik TTTEEE + Commander lowT + SimAll lowE "
+        f"({cfg.INTEGRATOR.method}, {len(cfg.FAST)} marginalised nuisance "
+        "parameters) ==="
     )
     start = time.time()
     bobe = BOBE(
@@ -78,7 +79,9 @@ def main() -> None:
         weights=samples["weights"],
         names=list(result_likelihood.param_list),
         labels=list(result_likelihood.param_labels),
-        ranges=dict(zip(result_likelihood.param_list, result_likelihood.param_bounds.T)),
+        ranges=dict(
+            zip(result_likelihood.param_list, result_likelihood.param_bounds.T)
+        ),
         label=f"BOBE marginalised ({cfg.INTEGRATOR.method})",
     )
     reference = load_reference_samples(cfg)
