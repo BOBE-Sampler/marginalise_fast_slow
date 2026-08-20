@@ -65,3 +65,9 @@ logz = likelihood(np.array([0.2]))
 
 Each example README lists only the external packages and data needed by that
 example.
+
+## TODOS
+
+- get initial points from reference dist for cobaya likelihoods
+- add some extended model results
+- clipy lowl TT and EE include

@@ -134,10 +134,20 @@ def find_map(
         x = jnp.asarray(to_physical(u), dtype=float)
         value, gradient = fused(x)
         value = float(value)
-        gradient = np.asarray(gradient, dtype=float)
-        if not np.isfinite(value) or not np.all(np.isfinite(gradient)):
-            raise FloatingPointError("non-finite value or gradient")
-        return -value, -(scale * gradient)
+        # A non-finite value or gradient can occur along the path. For example,
+        # the SPT beam-determinant term can become non-finite. Keep the gradient
+        # optimizer in this condition. For a non-finite value, return a large
+        # penalty and a zero gradient, so L-BFGS-B rejects the step in its line
+        # search. For a non-finite gradient, return the value and a zero
+        # gradient. If this function raises instead, the caller changes to a
+        # gradient-free solve. That solve estimates each gradient by finite
+        # differences and is much slower for each slow point.
+        if not np.isfinite(value):
+            return 1e30, np.zeros(problem.dim)
+        grad_scaled = scale * np.asarray(gradient, dtype=float)
+        if not np.all(np.isfinite(grad_scaled)):
+            return -value, np.zeros(problem.dim)
+        return -value, -grad_scaled
 
     method = "L-BFGS-B" if problem.bounds is not None else "BFGS"
     options: dict[str, float | int] = {"maxiter": maxiter}
@@ -172,6 +182,36 @@ def find_map(
     return mode, float(problem.evaluate(mode)), result
 
 
+def scaled_projected_gradient_norm(problem: FastProblem, mode, scale) -> float:
+    """Return the inf-norm of the coordinate-scaled gradient at ``mode``.
+
+    The function projects out the gradient components that push against an
+    active bound. This gives the optimality metric that L-BFGS-B uses. At a true
+    MAP the norm is near zero. A warm start can leave the optimizer at a point
+    that is not a mode. This occurs when the penalty barrier blocks the first
+    step: L-BFGS-B then exits after about one iteration by the relative-reduction
+    test, but still reports success. At such a point the norm is large. The
+    function returns ``inf`` when the gradient is not available or not finite.
+    """
+
+    mode = np.asarray(mode, dtype=float)
+    scale = np.asarray(scale, dtype=float)
+    try:
+        grad = np.asarray(problem.gradient_at(mode), dtype=float)
+    except Exception:
+        return float("inf")
+    if not np.all(np.isfinite(grad)):
+        return float("inf")
+    objective_grad = -scale * grad  # gradient of the minimized objective (-logp)
+    if problem.bounds is not None:
+        bounds = np.asarray(problem.bounds, dtype=float)
+        tolerance = 1e-8 * (bounds[:, 1] - bounds[:, 0])
+        blocked_low = (mode - bounds[:, 0] <= tolerance) & (objective_grad > 0.0)
+        blocked_high = (bounds[:, 1] - mode <= tolerance) & (objective_grad < 0.0)
+        objective_grad = np.where(blocked_low | blocked_high, 0.0, objective_grad)
+    return float(np.max(np.abs(objective_grad))) if objective_grad.size else 0.0
+
+
 def fit_laplace(
     problem: FastProblem,
     initial=None,
@@ -183,8 +223,21 @@ def fit_laplace(
     gtol: float | None = None,
     coordinate_scale: bool = True,
     curvature_floor: float = 1e-12,
+    warm_restart_pgtol: float = 1.0,
 ) -> MapFit:
-    """Fit a local Gaussian approximation to the fast conditional."""
+    """Fit a local Gaussian approximation to the fast conditional.
+
+    ``initial`` gives a warm start, which is the mode from the previous slow
+    point. From a warm start, the optimizer can stop at a point that is not the
+    MAP. This occurs when the penalty barrier blocks the first step. L-BFGS-B
+    then exits after about one iteration and reports success, but the point is
+    not a mode. The function finds this condition from the scaled projected
+    gradient and the ``warm_restart_pgtol`` threshold. When the condition is
+    present, the function computes the MAP again from ``problem.reference`` with
+    a cold start, and keeps the fit with the higher ``logp``. A false trigger
+    costs only time, not accuracy. Set ``warm_restart_pgtol`` to ``inf`` to turn
+    off this check.
+    """
 
     mode, logp, opt = find_map(
         problem,
@@ -196,6 +249,23 @@ def fit_laplace(
         coordinate_scale=coordinate_scale,
         curvature_floor=curvature_floor,
     )
+    warm_restarted = False
+    if initial is not None and np.isfinite(warm_restart_pgtol):
+        scale_used = np.asarray(getattr(opt, "coordinate_scale", np.ones(problem.dim)))
+        if scaled_projected_gradient_norm(problem, mode, scale_used) > warm_restart_pgtol:
+            cold_mode, cold_logp, cold_opt = find_map(
+                problem,
+                initial=None,
+                use_grad=use_grad,
+                maxiter=maxiter,
+                ftol=ftol,
+                gtol=gtol,
+                coordinate_scale=coordinate_scale,
+                curvature_floor=curvature_floor,
+            )
+            warm_restarted = True
+            if cold_logp > logp:
+                mode, logp, opt = cold_mode, cold_logp, cold_opt
     try:
         logp_hessian = problem.hessian_at(mode)
     except Exception:
@@ -224,6 +294,7 @@ def fit_laplace(
         "optimizer_used_gradient": bool(getattr(opt, "gradient_used", False)),
         "logp_at_mode": float(logp),
         "gradient_norm": gradient_norm,
+        "warm_restarted": warm_restarted,
         "n_at_bound": n_at_bound,
         "coordinate_scale_min": float(np.min(scale)),
         "coordinate_scale_max": float(np.max(scale)),
