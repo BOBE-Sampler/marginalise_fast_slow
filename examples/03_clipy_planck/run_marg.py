@@ -37,12 +37,12 @@ def main() -> None:
     bobe = BOBE(
         loglikelihood=likelihood,
         likelihood_name=cfg.NAME,
-        resume=True,
+        resume=False,
         resume_file=os.path.join(cfg.RESULTS_DIR, cfg.NAME),
         save_dir=cfg.RESULTS_DIR,
         save=True,
         verbosity="INFO",
-        n_sobol_init=16,
+        n_sobol_init=32,
         optimizer="scipy",
         gp_kwargs={
             "lengthscale_prior": None,

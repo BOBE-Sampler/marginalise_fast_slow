@@ -60,9 +60,17 @@ def resolve_clik_files() -> dict[str, str]:
 
 
 CLIK_FILES = resolve_clik_files()
-REFERENCE_DIRECTORY = os.path.join(HERE, "chains", "Clipy_Planck_lowl")
-REFERENCE_CHAIN_ROOT = os.path.join(REFERENCE_DIRECTORY, "Clipy_Planck_lowl")
-REFERENCE_LABEL = "Planck TTTEEE+lowT+lowE reference"
+REFERENCE_DIRECTORY = os.path.join(
+    HERE,
+    "chains",
+    "base",
+    "plikHM_TTTEEE_lowl_lowE",
+)
+REFERENCE_CHAIN_ROOT = os.path.join(
+    REFERENCE_DIRECTORY,
+    "base_plikHM_TTTEEE_lowl_lowE",
+)
+REFERENCE_LABEL = "Planck PLA TTTEEE+lowT+lowE reference"
 REFERENCE_PARAMETER_ALIASES = {
     "omegabh2": ("ombh2",),
     "omegach2": ("omch2",),
@@ -70,7 +78,11 @@ REFERENCE_PARAMETER_ALIASES = {
 }
 REFERENCE_IGNORE_ROWS = 0.3
 PRECONDITIONER_CHAIN_ROOT = REFERENCE_CHAIN_ROOT
-PRECONDITIONER_COVMAT = f"{REFERENCE_CHAIN_ROOT}.covmat"
+PRECONDITIONER_COVMAT = os.path.join(
+    REFERENCE_DIRECTORY,
+    "dist",
+    "base_plikHM_TTTEEE_lowl_lowE.covmat",
+)
 
 SLOW = ("omegabh2", "omegach2", "theta", "tau", "ns", "logA")
 SLOW_LABELS = (
@@ -91,7 +103,9 @@ SLOW_BOUNDS = np.array(
         [2.92, 3.42],
     ]
 )
-SLOW_REFERENCE = np.array([0.02237, 0.1200, 1.04092, 0.0544, 0.9649, 3.044])
+SLOW_REFERENCE = np.array(
+    [0.02235975, 0.12020024, 1.04090357, 0.05444509, 0.96485744, 3.04473522]
+)
 
 FAST_BOUNDS_BY_NAME = {
     "A_cib_217": (0.0, 200.0),
@@ -220,7 +234,7 @@ FAST_BATCH_SIZE = 256
 GRADIENT_STEP_FRACTION = 0.02
 HESSIAN_STEP_FRACTION = 0.10
 INTEGRATOR = LaplaceISIntegrator(
-    n_draws=6000,
+    n_draws=4096,
     covariance_scale=1.3**2,
     seed=42,
     use_common_randoms=True,

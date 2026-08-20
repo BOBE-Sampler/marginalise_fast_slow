@@ -181,6 +181,15 @@ class ClipyPlanckModel:
 
     def _build_fast_likelihood(self) -> None:
         likelihoods = tuple(self.likelihoods.values())
+        # The theory grid is built to the global lmax (dominated by plik). The
+        # low-ell gibbs (lowT) and simall (lowE) backends read their spectrum
+        # straight out of the grid but assume it is already trimmed to their own
+        # lmax (cls[row, lmin:] * llp1), so each component must be handed a view
+        # trimmed to its own lmax. plik's own lmax equals the global lmax, so it
+        # still receives the full grid unchanged.
+        component_lmax = tuple(
+            int(np.max(np.asarray(likelihood.lmax))) for likelihood in likelihoods
+        )
         fast_names = self.fast_names
         fixed_items = self._fixed_items
 
@@ -189,7 +198,10 @@ class ClipyPlanckModel:
             nuisance.update(fixed_items)
             return jnp.sum(
                 jnp.stack(
-                    tuple(likelihood(theory, nuisance) for likelihood in likelihoods)
+                    tuple(
+                        likelihood(theory[:, : lmax + 1], nuisance)
+                        for likelihood, lmax in zip(likelihoods, component_lmax)
+                    )
                 )
             )
 
@@ -215,7 +227,12 @@ class ClipyPlanckModel:
         nuisance = dict(zip(self.fast_names, fast, strict=True))
         nuisance.update(self.fixed_nuisance)
         return {
-            name: float(likelihood(theory, nuisance))
+            name: float(
+                likelihood(
+                    theory[:, : int(np.max(np.asarray(likelihood.lmax))) + 1],
+                    nuisance,
+                )
+            )
             for name, likelihood in self.likelihoods.items()
         }
 

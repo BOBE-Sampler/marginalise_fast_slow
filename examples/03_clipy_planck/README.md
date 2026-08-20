@@ -43,24 +43,18 @@ data/planck_2018/baseline/plc_3.0/low_l/commander/commander_dx12_v3_2_29.clik
 data/planck_2018/baseline/plc_3.0/low_l/simall/simall_100x143_offlike5_EE_Aplanck_B.clik
 ```
 
-Edit the static root list for another machine. Generate the matching LCDM
-reference chain on the cluster before the production BOBE run:
-
-```bash
-sbatch run_lowl_mcmc.sh
-```
-
-The plotting reference is expected under:
+Edit the static root list for another machine. The bundled Planck LCDM
+reference chain is used for plotting and is expected under:
 
 ```text
-chains/Clipy_Planck_lowl/Clipy_Planck_lowl.*.txt
-chains/Clipy_Planck_lowl/Clipy_Planck_lowl.paramnames
+chains/base/plikHM_TTTEEE_lowl_lowE/base_plikHM_TTTEEE_lowl_lowE.*.txt
+chains/base/plikHM_TTTEEE_lowl_lowE/base_plikHM_TTTEEE_lowl_lowE.paramnames
 ```
 
-The default optimizer preconditioner is expected at:
+The bundled optimizer preconditioner is expected at:
 
 ```text
-chains/Clipy_Planck_lowl/Clipy_Planck_lowl.covmat
+chains/base/plikHM_TTTEEE_lowl_lowE/dist/base_plikHM_TTTEEE_lowl_lowE.covmat
 ```
 
 It is optional: absence selects the local-Hessian fallback.
@@ -131,9 +125,12 @@ the reference chain. The full chain and fast-only plot retain all importance
 proposals. The joint plot uses one conditional draw per resampled slow point so
 GetDist smoothing reflects the number of independent slow locations.
 
-The `Clipy_Planck_DESI_w0wa.yaml` and `Clipy_Planck_DESI_omegak.yaml`
-configurations use the same three Planck components plus DESI DR2 BAO. Their
-cluster launchers are `run_w0wa_mcmc.sh` and `run_omegak_mcmc.sh`.
+The additional `Clipy_Planck_nnu_mnu.yaml` and
+`Clipy_Planck_nrun_nrunrun.yaml` configurations match the two extended-model
+reference chains bundled under `chains/base_nnu_mnu/` and
+`chains/base_nrun_nrunrun/`. They use only the same three Planck likelihood
+components through Clipy; no external BAO likelihood is included. Submit them
+with `run_nnu_mnu_mcmc.sh` and `run_nrun_nrunrun_mcmc.sh`, respectively.
 
 The default 256 slow points and 16,384 proposals per conditional make recovery
 substantially more expensive than the slow-only plot. Increase
