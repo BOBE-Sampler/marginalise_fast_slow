@@ -26,15 +26,17 @@ def load_reference_samples(config):
         settings={"ignore_rows": config.REFERENCE_IGNORE_ROWS},
     )
     source_names = source.getParamNames().list()
-    inverse_rename = {target: original for original, target in config.RENAME.items()}
     names = list(config.SLOW) + list(config.FAST)
-    aliases = getattr(config, "REFERENCE_PARAMETER_ALIASES", {})
+    # config.RENAME maps each getdist/covmat alias to its internal name; invert
+    # it to all aliases that resolve to a given internal name (a param may carry
+    # several) and try each against the chain columns.
+    aliases_for = {name: [] for name in names}
+    for alias, internal in config.RENAME.items():
+        if internal in aliases_for:
+            aliases_for[internal].append(alias)
 
     def source_column(name: str) -> int:
-        candidates = [name]
-        candidates.extend(aliases.get(name, ()))
-        if name in inverse_rename:
-            candidates.append(inverse_rename[name])
+        candidates = [name, *aliases_for.get(name, ())]
         for candidate in candidates:
             if candidate in source_names:
                 return source_names.index(candidate)
@@ -65,7 +67,7 @@ class ClipyPlanckModel:
 
     def __init__(
         self,
-        clik_files: Mapping[str, str],
+        likelihoods: Mapping[str, object],
         slow_names: Sequence[str],
         fast_names: Sequence[str],
         slow_bounds,
@@ -83,32 +85,28 @@ class ClipyPlanckModel:
         gradient_step_fraction: float = 0.02,
         hessian_step_fraction: float = 0.10,
     ) -> None:
-        import clipy
-
-        if not clik_files:
-            raise ValueError("at least one clipy likelihood file is required")
-        self.likelihoods = {
-            name: clipy.clik(filename) for name, filename in clik_files.items()
-        }
-        if "highl" not in self.likelihoods:
-            raise ValueError("clik_files must contain the highl likelihood")
+        if "highl" not in likelihoods:
+            raise ValueError("likelihoods must contain the highl component")
+        self.likelihoods = dict(likelihoods)
         # Foreground and calibration priors belong to the joint likelihood and
         # must be counted once, not once per clik component.
         self.likelihoods["highl"].set_priors(extra_priors, std=True)
         # Retain the old attribute for callers that inspect the high-ell object.
         self.likelihood = self.likelihoods["highl"]
-        # Cobaya model supplying the CMB theory (CAMB) at each slow point. Its
-        # sampled parameters are the cosmological names in the Cobaya namespace,
-        # positionally aligned with ``slow_names``; the clik nuisances are not in
-        # it, so it never loads clik and never toggles clipy's global JAX mode.
+        # Cobaya model supplying the CMB theory (CAMB) and the clik objects. It
+        # includes the Planck likelihoods, so ``evaluate`` also computes plik,
+        # but its value is used only for the theory-failure guard.
         self.joint = joint
-        self._empty_fast = np.zeros(0, dtype=float)
         self.slow_names = tuple(slow_names)
         self.fast_names = tuple(fast_names)
         self.slow_labels = tuple(slow_labels or slow_names)
         self.fast_labels = tuple(fast_labels or fast_names)
         self.slow_bounds = ensure_bounds(slow_bounds, ndim=len(self.slow_names))
         self.fast_bounds = ensure_bounds(fast_bounds, ndim=len(self.fast_names))
+        # The theory joint carries only cosmological params (its nuisances live
+        # in the separate metadata model), so evaluate() takes an empty fast
+        # vector; its finiteness reflects only whether CAMB accepted the point.
+        self._fast_probe = np.zeros(len(self.joint.fast_names), dtype=float)
         self.reference = jnp.asarray(reference, dtype=float)
         self.finite_difference_scale = jnp.asarray(finite_difference_scale, dtype=float)
         self.preconditioner = preconditioner
@@ -224,7 +222,7 @@ class ClipyPlanckModel:
         cache_key = np.round(slow, 12).tobytes()
         if cache_key in self._theory_cache:
             return self._theory_cache[cache_key]
-        baseline = self.joint.evaluate(slow, self._empty_fast)
+        baseline = self.joint.evaluate(slow, self._fast_probe)
         if not np.isfinite(baseline):
             raise ValueError("Cobaya theory failed at the requested slow point")
         result = self._provider_theory()
@@ -320,7 +318,7 @@ class ClipyPlanckModel:
         if cache_key in self._theory_cache:
             theory = self._theory_cache[cache_key]
         else:
-            baseline = self.joint.evaluate(slow_np, self._empty_fast)
+            baseline = self.joint.evaluate(slow_np, self._fast_probe)
             if not np.isfinite(baseline):
                 return FastProblem(
                     names=self.fast_names,
@@ -396,15 +394,18 @@ def load_preconditioner(config):
 def build_model(config, *, use_preconditioner: bool = True) -> ClipyPlanckModel:
     """Build the configured clipy TTTEEE+lowT+lowE model."""
 
-    from marg_fast_slow.adapters.cobaya import CobayaJoint
-
-    # Theory-only Cobaya model (CAMB + a Cl-requesting stub, no clik). Its
-    # sampled cosmological names (SLOW_COBAYA) are positionally aligned with
-    # config.SLOW, so a slow vector in config.SLOW order assembles correctly.
-    joint = CobayaJoint(config.YAML, config.SLOW_COBAYA, fast_names=())
+    # Reuse the Cobaya model config already built (it drives CAMB and owns the
+    # clik objects). config.SLOW is the Cobaya-sampled cosmological namespace, so
+    # a slow vector in config.SLOW order assembles directly into the joint; the
+    # clik nuisance objects are reused directly by the JAX kernel.
+    joint = config.JOINT  # theory-only stub (per-point CAMB, safe to evaluate)
+    likelihoods = {
+        short: config.META_JOINT.model.likelihood[component].clik_likelihood
+        for short, component in config.CLIK_COMPONENTS.items()
+    }
 
     return ClipyPlanckModel(
-        config.CLIK_FILES,
+        likelihoods,
         config.SLOW,
         config.FAST,
         config.SLOW_BOUNDS,

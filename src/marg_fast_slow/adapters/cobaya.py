@@ -48,7 +48,7 @@ class CobayaJoint:
         self,
         input_file_or_dict,
         slow_names: Sequence[str] | None,
-        fast_names: Sequence[str],
+        fast_names: Sequence[str] | None,
         *,
         confidence_for_unbounded: float = 0.9999995,
         drop_params: Sequence[str] = (),
@@ -67,14 +67,21 @@ class CobayaJoint:
         )
         self.model = get_model(info)
         self.all_names = tuple(self.model.parameterization.sampled_params())
-        self.fast_names = tuple(fast_names)
-        if slow_names is None:
-            # Slow = every sampled parameter that is not a named fast parameter.
-            # Lets the YAML alone define the cosmological (slow) set.
+        # Either block may be given as None to be inferred as "the sampled
+        # parameters not in the other block", letting the YAML alone define it.
+        if slow_names is None and fast_names is None:
+            raise ValueError("provide at least one of slow_names or fast_names")
+        if fast_names is None:
+            self.slow_names = tuple(slow_names)
+            slow_set = set(self.slow_names)
+            self.fast_names = tuple(n for n in self.all_names if n not in slow_set)
+        elif slow_names is None:
+            self.fast_names = tuple(fast_names)
             fast_set = set(self.fast_names)
             self.slow_names = tuple(n for n in self.all_names if n not in fast_set)
         else:
             self.slow_names = tuple(slow_names)
+            self.fast_names = tuple(fast_names)
         missing = set(self.slow_names + self.fast_names) ^ set(self.all_names)
         if missing:
             raise ValueError(

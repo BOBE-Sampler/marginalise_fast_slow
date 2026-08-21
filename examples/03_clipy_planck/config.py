@@ -11,50 +11,9 @@ from marg_fast_slow import LaplaceISIntegrator
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-PLANCK_DATA_ROOT = os.path.join("data", "planck_2018", "baseline", "plc_3.0")
-CLIK_RELATIVE_PATHS = {
-    "highl": os.path.join(
-        PLANCK_DATA_ROOT,
-        "hi_l",
-        "plik",
-        "plik_rd12_HM_v22b_TTTEEE.clik",
-    ),
-    "lowT": os.path.join(
-        PLANCK_DATA_ROOT,
-        "low_l",
-        "commander",
-        "commander_dx12_v3_2_29.clik",
-    ),
-    "lowE": os.path.join(
-        PLANCK_DATA_ROOT,
-        "low_l",
-        "simall",
-        "simall_100x143_offlike5_EE_Aplanck_B.clik",
-    ),
-}
-def resolve_clik_files() -> dict[str, str]:
-    """Locate the Planck clik files under Cobaya's packages path.
-
-    ``clipy.clik`` loads them directly, so we need absolute paths.
-    ``resolve_packages_path()`` is the same root Cobaya uses to find this data
-    when running from a YAML (``COBAYA_PACKAGES_PATH`` or its config file), so
-    no machine-specific path is baked into the package.
-    """
-    from cobaya.tools import resolve_packages_path
-
-    root = resolve_packages_path()
-    if not root:
-        raise FileNotFoundError(
-            "Cobaya packages path is not configured; set COBAYA_PACKAGES_PATH "
-            "or run `cobaya-install`."
-        )
-    return {
-        name: os.path.join(root, relative_path)
-        for name, relative_path in CLIK_RELATIVE_PATHS.items()
-    }
-
-
-CLIK_FILES = resolve_clik_files()
+# The clik files are loaded by Cobaya (from its packages path) via the three
+# Planck likelihoods in Clipy_Planck_LCDM.yaml; the model reuses those objects,
+# so no clik paths are resolved here.
 REFERENCE_DIRECTORY = os.path.join(
     HERE,
     "chains",
@@ -66,11 +25,6 @@ REFERENCE_CHAIN_ROOT = os.path.join(
     "base_plikHM_TTTEEE_lowl_lowE",
 )
 REFERENCE_LABEL = "Planck PLA TTTEEE+lowT+lowE reference"
-REFERENCE_PARAMETER_ALIASES = {
-    "omegabh2": ("ombh2",),
-    "omegach2": ("omch2",),
-    "theta": ("theta_MC_100",),
-}
 REFERENCE_IGNORE_ROWS = 0.3
 PRECONDITIONER_CHAIN_ROOT = REFERENCE_CHAIN_ROOT
 PRECONDITIONER_COVMAT = os.path.join(
@@ -80,59 +34,87 @@ PRECONDITIONER_COVMAT = os.path.join(
 )
 
 YAML = os.path.join(HERE, "Clipy_Planck_LCDM.yaml")
-SLOW = ("omegabh2", "omegach2", "theta", "tau", "ns", "logA")
-# Cobaya-namespace slow names for the theory YAML, positionally aligned with
-# SLOW (omegabh2->ombh2, omegach2->omch2, theta->theta_MC_100). Cobaya maps
-# these to CAMB (theta_MC_100->cosmomc_theta, logA->As).
-SLOW_COBAYA = ("ombh2", "omch2", "theta_MC_100", "tau", "ns", "logA")
-SLOW_LABELS = (
-    r"\Omega_b h^2",
-    r"\Omega_c h^2",
-    r"100\theta_{MC}",
-    r"\tau",
-    "n_s",
-    r"\ln(10^{10} A_s)",
-)
-SLOW_BOUNDS = np.array(
-    [
-        [0.0213, 0.0238],
-        [0.107, 0.130],
-        [1.0388, 1.0434],
-        [0.01, 0.30],
-        [0.935, 1.005],
-        [2.92, 3.42],
-    ]
-)
-SLOW_REFERENCE = np.array(
-    [0.02235975, 0.12020024, 1.04090357, 0.05444509, 0.96485744, 3.04473522]
-)
+# The slow/fast split is declared by FAST alone (below): the slow parameters are
+# the sampled cosmological ones not in FAST. SLOW, its box (prior min/max), ref,
+# and labels are harvested from the Cobaya model further down, so an extended
+# model just needs a new sampled parameter (prior/ref/latex) in the YAML. The
+# getdist/covmat aliases (omegabh2, omegach2, theta) are declared as `renames:`
+# in the YAML and harvested into RENAME below, so the reference chain and covmat
+# resolve without a hand-kept namespace map.
 
-FAST_BOUNDS_BY_NAME = {
-    "A_cib_217": (0.0, 200.0),
-    "xi_sz_cib": (0.0, 1.0),
-    "A_sz": (0.0, 10.0),
-    "ps_A_100_100": (0.0, 400.0),
-    "ps_A_143_143": (0.0, 400.0),
-    "ps_A_143_217": (0.0, 400.0),
-    "ps_A_217_217": (0.0, 400.0),
-    "ksz_norm": (0.0, 10.0),
-    "gal545_A_100": (0.0, 50.0),
-    "gal545_A_143": (0.0, 50.0),
-    "gal545_A_143_217": (0.0, 100.0),
-    "gal545_A_217": (0.0, 400.0),
-    "galf_TE_A_100": (0.0, 10.0),
-    "galf_TE_A_100_143": (0.0, 10.0),
-    "galf_TE_A_100_217": (0.0, 10.0),
-    "galf_TE_A_143": (0.0, 10.0),
-    "galf_TE_A_143_217": (0.0, 10.0),
-    "galf_TE_A_217": (0.0, 10.0),
-    "calib_100T": (0.0, 3.0),
-    "calib_217T": (0.0, 3.0),
-    "A_planck": (0.9, 1.1),
+# The 21 marginalised nuisance names, in the order the reference/scale arrays
+# below use. Their bounds, fixed partners, priors, and labels are harvested from
+# the Cobaya Planck likelihoods below rather than duplicated here.
+FAST = (
+    "A_cib_217", "xi_sz_cib", "A_sz",
+    "ps_A_100_100", "ps_A_143_143", "ps_A_143_217", "ps_A_217_217",
+    "ksz_norm",
+    "gal545_A_100", "gal545_A_143", "gal545_A_143_217", "gal545_A_217",
+    "galf_TE_A_100", "galf_TE_A_100_143", "galf_TE_A_100_217",
+    "galf_TE_A_143", "galf_TE_A_143_217", "galf_TE_A_217",
+    "calib_100T", "calib_217T", "A_planck",
+)
+# Cobaya component names for the three Planck likelihoods (used for clik reuse
+# and metadata harvest).
+CLIK_COMPONENTS = {
+    "highl": "planck_2018_highl_plik.TTTEEE",
+    "lowT": "planck_2018_lowl.TT_clik",
+    "lowE": "planck_2018_lowl.EE_clik",
 }
-FAST = tuple(FAST_BOUNDS_BY_NAME)
-FAST_LABELS = tuple(name.replace("_", r"\_") for name in FAST)
-FAST_BOUNDS = np.asarray([FAST_BOUNDS_BY_NAME[name] for name in FAST])
+
+# Build the Cobaya model once and harvest the nuisance metadata it already
+# defines. clipy is imported first so Cobaya's PlanckClik reuses the JAX-mode
+# module. JOINT is reused by build_model; the model does not rebuild it.
+import clipy as _clipy  # noqa: E402,F401  (ensure JAX mode before Cobaya builds clik)
+from marg_fast_slow.adapters.cobaya import CobayaJoint as _CobayaJoint  # noqa: E402
+
+# META_JOINT is the full plik model: it owns the clik objects and defines all
+# nuisance metadata, but it is NEVER evaluated. Evaluating plik in JAX mode
+# breaks Cobaya's current_logp (it indexes clipy's 0-d array), which is why the
+# per-point theory uses the separate stub model (JOINT) below.
+META_JOINT = _CobayaJoint(YAML, None, FAST)  # slow = sampled cosmology minus FAST
+FAST_BOUNDS = np.asarray(META_JOINT.fast_bounds)  # Cobaya defaults (±5σ / uniform)
+FAST_LABELS = tuple(META_JOINT.fast_labels)
+
+_prior_info = META_JOINT.model.info()["params"]
+
+# Slow cosmology harvested from the same model: names (sampled minus FAST), box
+# (uniform-prior min/max), reference (the YAML `ref:` fiducials), and labels.
+SLOW = tuple(META_JOINT.slow_names)
+SLOW_BOUNDS = np.asarray(META_JOINT.slow_bounds)
+SLOW_LABELS = tuple(META_JOINT.slow_labels)
+SLOW_REFERENCE = np.array([float(_prior_info[name]["ref"]) for name in SLOW])
+
+_clik = {c: META_JOINT.model.likelihood[c].clik_likelihood for c in CLIK_COMPONENTS.values()}
+_clik_params = set().union(*(set(lk.extra_parameter_names) for lk in _clik.values()))
+FIXED_NUISANCE = {
+    name: float(value)
+    for name, value in META_JOINT.model.parameterization.constant_params().items()
+    if name in _clik_params
+}
+EXTRA_PRIORS = {
+    name: (_prior_info[name]["prior"]["loc"], _prior_info[name]["prior"]["scale"])
+    for name in FAST
+    if _prior_info.get(name, {}).get("prior", {}).get("dist") == "norm"
+}
+# The single non-Gaussian nuisance prior: a linear combination on (ksz_norm, A_sz).
+EXTRA_PRIORS[("ksz_norm", "A_sz")] = ("linear combination", [1.0, 1.6], 9.5, 9.0)
+
+# JOINT is a theory-only stub sharing the same cosmology: CAMB + a Cl-requesting
+# likelihood, no clik. Its logposterior runs only CAMB, so it is safe to
+# evaluate per slow point (no JAX-clik indexing crash) and its provider yields
+# the same spectra plik would request.
+from cobaya.yaml import yaml_load as _yaml_load  # noqa: E402
+
+_data_lmax = max(int(np.max(np.asarray(lk.lmax))) for lk in _clik.values())
+_theory_info = _yaml_load(open(YAML, encoding="utf-8").read())
+_theory_info["likelihood"] = {
+    "cl_requirement": {
+        "external": "lambda _self=None: 0.0",
+        "requires": {"Cl": {s: _data_lmax for s in ("tt", "te", "ee", "bb")}},
+    }
+}
+JOINT = _CobayaJoint(_theory_info, SLOW, fast_names=())
 
 # Physical initialization used by the local-Hessian fallback.
 FAST_REFERENCE = np.array(
@@ -154,79 +136,19 @@ FAST_FINITE_DIFFERENCE_SCALE = np.array(
     ]
 )
 
-FIXED_NUISANCE = {
-    "cib_index": -1.3,
-    "galf_EE_A_100": 0.055,
-    "galf_EE_A_100_143": 0.040,
-    "galf_EE_A_100_217": 0.094,
-    "galf_EE_A_143": 0.086,
-    "galf_EE_A_143_217": 0.21,
-    "galf_EE_A_217": 0.70,
-    "galf_EE_index": -2.4,
-    "galf_TE_index": -2.4,
-    "A_cnoise_e2e_100_100_EE": 1.0,
-    "A_cnoise_e2e_143_143_EE": 1.0,
-    "A_cnoise_e2e_217_217_EE": 1.0,
-    "A_sbpx_100_100_TT": 1.0,
-    "A_sbpx_143_143_TT": 1.0,
-    "A_sbpx_143_217_TT": 1.0,
-    "A_sbpx_217_217_TT": 1.0,
-    "A_sbpx_100_100_EE": 1.0,
-    "A_sbpx_100_143_EE": 1.0,
-    "A_sbpx_100_217_EE": 1.0,
-    "A_sbpx_143_143_EE": 1.0,
-    "A_sbpx_143_217_EE": 1.0,
-    "A_sbpx_217_217_EE": 1.0,
-    "calib_100P": 1.021,
-    "calib_143P": 0.966,
-    "calib_217P": 1.040,
-    "A_pol": 1.0,
-}
-EXTRA_PRIORS = {
-    "gal545_A_100": (8.6, 2.0),
-    "gal545_A_143": (10.6, 2.0),
-    "gal545_A_143_217": (23.5, 8.5),
-    "gal545_A_217": (91.9, 20.0),
-    "galf_TE_A_100": (0.13, 0.042),
-    "galf_TE_A_100_143": (0.13, 0.036),
-    "galf_TE_A_100_217": (0.46, 0.09),
-    "galf_TE_A_143": (0.207, 0.072),
-    "galf_TE_A_143_217": (0.69, 0.09),
-    "galf_TE_A_217": (1.938, 0.54),
-    "calib_100T": (1.0002, 0.0007),
-    "calib_217T": (0.99805, 0.00065),
-    "A_planck": (1.0, 0.0025),
-    ("ksz_norm", "A_sz"): ("linear combination", [1.0, 1.6], 9.5, 9.0),
-}
+# getdist/covmat name -> internal (Cobaya-sampled) name, harvested from the
+# renames Cobaya already knows: the 21 nuisances declare them in the Planck
+# package YAMLs; the 3 slow cosmology params declare them in Clipy_Planck_LCDM.yaml
+# (ombh2->omegabh2, omch2->omegach2, theta_MC_100->theta). Inverts Cobaya's
+# {sampled: [aliases]} so the covmat/reference-chain columns resolve.
 RENAME = {
-    "ombh2": "omegabh2",
-    "omch2": "omegach2",
-    "theta_MC_100": "theta",
-    "acib217": "A_cib_217",
-    "xi": "xi_sz_cib",
-    "asz143": "A_sz",
-    "aps100": "ps_A_100_100",
-    "aps143": "ps_A_143_143",
-    "aps143217": "ps_A_143_217",
-    "aps217": "ps_A_217_217",
-    "aksz": "ksz_norm",
-    "kgal100": "gal545_A_100",
-    "kgal143": "gal545_A_143",
-    "kgal143217": "gal545_A_143_217",
-    "kgal217": "gal545_A_217",
-    "galfTE100": "galf_TE_A_100",
-    "galfTE100143": "galf_TE_A_100_143",
-    "galfTE100217": "galf_TE_A_100_217",
-    "galfTE143": "galf_TE_A_143",
-    "galfTE143217": "galf_TE_A_143_217",
-    "galfTE217": "galf_TE_A_217",
-    "cal0": "calib_100T",
-    "cal2": "calib_217T",
-    "calPlanck": "A_planck",
+    alias: sampled
+    for sampled, aliases in META_JOINT.model.parameterization.sampled_params_renames().items()
+    for alias in aliases
 }
 
 PARAMETER_BOUNDS = dict(zip(SLOW, map(tuple, SLOW_BOUNDS), strict=True))
-PARAMETER_BOUNDS.update(FAST_BOUNDS_BY_NAME)
+PARAMETER_BOUNDS.update(dict(zip(FAST, map(tuple, FAST_BOUNDS), strict=True)))
 PARAMETER_LABELS = dict(zip(SLOW, SLOW_LABELS, strict=True))
 PARAMETER_LABELS.update(dict(zip(FAST, FAST_LABELS, strict=True)))
 

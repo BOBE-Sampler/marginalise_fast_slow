@@ -1,44 +1,57 @@
-# Theory-only Cobaya model for the clipy LCDM example.
+# Cobaya model for the clipy TTTEEE+lowT+lowE LCDM example.
 #
-# It defines the cosmological parameterization and drives CAMB; a stub
-# likelihood requests the CMB Cls so the provider computes them.  It contains no
-# Planck clik likelihood: those are loaded directly (in JAX mode) by
-# ClipyPlanckModel, so this model never toggles clipy's global JAX mode.
+# It defines the cosmological parameterization, drives CAMB, and declares the
+# three Planck likelihoods. Cobaya is the single source of truth for both the
+# slow cosmological parameters (names via the slow/fast split, box = prior
+# min/max, ref, renames, latex) and the nuisance parameters (names, priors,
+# fixed values, renames), which the example harvests from the built model;
+# ClipyPlanckModel reuses the clik objects that Cobaya loads here. clipy must be
+# imported before this model is built so its global JAX mode stays on (Cobaya's
+# PlanckClik then reuses the JAX-mode module).
 #
 # To run an extended model, copy this file and promote the extension (mnu, nnu,
-# omk, nrun, ...) from a fixed value to a sampled parameter, then point the
-# example's config at the new YAML and widen SLOW_BOUNDS accordingly.
+# omk, nrun, ...) from a fixed value to a sampled parameter with its own
+# prior/ref/latex; the slow box, reference, and labels are then picked up
+# automatically (config.FAST is the only place the slow/fast split is declared).
 theory:
   camb:
     extra_args:
       lens_potential_accuracy: 1
 likelihood:
-  cl_requirement:
-    external: "lambda _self=None: 0.0"
-    requires:
-      Cl: {tt: 2600, te: 2600, ee: 2600, bb: 2600}
+  planck_2018_highl_plik.TTTEEE:
+  planck_2018_lowl.TT_clik:
+  planck_2018_lowl.EE_clik:
 params:
   ombh2:
     prior: {min: 0.0213, max: 0.0238}
+    ref: 0.02235975
+    renames: omegabh2
     latex: \Omega_\mathrm{b} h^2
   omch2:
     prior: {min: 0.107, max: 0.130}
+    ref: 0.12020024
+    renames: omegach2
     latex: \Omega_\mathrm{c} h^2
   theta_MC_100:
     prior: {min: 1.0388, max: 1.0434}
+    ref: 1.04090357
     drop: true
+    renames: theta
     latex: 100\theta_\mathrm{MC}
   cosmomc_theta:
     value: "lambda theta_MC_100: 1e-2*theta_MC_100"
     derived: false
   tau:
     prior: {min: 0.01, max: 0.30}
+    ref: 0.05444509
     latex: \tau_\mathrm{reio}
   ns:
     prior: {min: 0.935, max: 1.005}
+    ref: 0.96485744
     latex: n_\mathrm{s}
   logA:
     prior: {min: 2.92, max: 3.42}
+    ref: 3.04473522
     drop: true
     latex: \ln(10^{10} A_\mathrm{s})
   As:
