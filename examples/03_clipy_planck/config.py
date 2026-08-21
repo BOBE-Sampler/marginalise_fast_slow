@@ -32,31 +32,26 @@ CLIK_RELATIVE_PATHS = {
         "simall_100x143_offlike5_EE_Aplanck_B.clik",
     ),
 }
-COBAYA_PACKAGE_ROOTS = (
-    "/Users/amk_1/Library/CloudStorage/OneDrive-SwanseaUniversity/Codes/"
-    "QuintessenceAS/cobaya_packages",
-    "/scratch/s.ameek.malhotra/CAMB_DE/cobaya_packages",
-)
-
-
 def resolve_clik_files() -> dict[str, str]:
-    resolved = {}
-    missing = []
-    for name, relative_path in CLIK_RELATIVE_PATHS.items():
-        candidates = [
-            os.path.join(root, relative_path) for root in COBAYA_PACKAGE_ROOTS
-        ]
-        for path in candidates:
-            if os.path.exists(path):
-                resolved[name] = path
-                break
-        else:
-            missing.append(f"{name}:\n  " + "\n  ".join(candidates))
-    if missing:
+    """Locate the Planck clik files under Cobaya's packages path.
+
+    ``clipy.clik`` loads them directly, so we need absolute paths.
+    ``resolve_packages_path()`` is the same root Cobaya uses to find this data
+    when running from a YAML (``COBAYA_PACKAGES_PATH`` or its config file), so
+    no machine-specific path is baked into the package.
+    """
+    from cobaya.tools import resolve_packages_path
+
+    root = resolve_packages_path()
+    if not root:
         raise FileNotFoundError(
-            "Planck clik data not found; tried:\n  " + "\n  ".join(missing)
+            "Cobaya packages path is not configured; set COBAYA_PACKAGES_PATH "
+            "or run `cobaya-install`."
         )
-    return resolved
+    return {
+        name: os.path.join(root, relative_path)
+        for name, relative_path in CLIK_RELATIVE_PATHS.items()
+    }
 
 
 CLIK_FILES = resolve_clik_files()
@@ -84,7 +79,12 @@ PRECONDITIONER_COVMAT = os.path.join(
     "base_plikHM_TTTEEE_lowl_lowE.covmat",
 )
 
+YAML = os.path.join(HERE, "Clipy_Planck_LCDM.yaml")
 SLOW = ("omegabh2", "omegach2", "theta", "tau", "ns", "logA")
+# Cobaya-namespace slow names for the theory YAML, positionally aligned with
+# SLOW (omegabh2->ombh2, omegach2->omch2, theta->theta_MC_100). Cobaya maps
+# these to CAMB (theta_MC_100->cosmomc_theta, logA->As).
+SLOW_COBAYA = ("ombh2", "omch2", "theta_MC_100", "tau", "ns", "logA")
 SLOW_LABELS = (
     r"\Omega_b h^2",
     r"\Omega_c h^2",
