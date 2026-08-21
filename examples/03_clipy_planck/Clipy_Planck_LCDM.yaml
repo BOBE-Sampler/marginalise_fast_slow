@@ -1,18 +1,20 @@
 # Cobaya model for the clipy TTTEEE+lowT+lowE LCDM example.
 #
-# It defines the cosmological parameterization, drives CAMB, and declares the
-# three Planck likelihoods. Cobaya is the single source of truth for both the
-# slow cosmological parameters (names via the slow/fast split, box = prior
-# min/max, ref, renames, latex) and the nuisance parameters (names, priors,
-# fixed values, renames), which the example harvests from the built model;
-# ClipyPlanckModel reuses the clik objects that Cobaya loads here. clipy must be
-# imported before this model is built so its global JAX mode stays on (Cobaya's
-# PlanckClik then reuses the JAX-mode module).
+# This file defines the cosmological parameterization, drives CAMB, and declares
+# the three Planck likelihoods. Cobaya alone defines the slow cosmological
+# parameters (names through the slow/fast split, box = prior min/max, ref,
+# renames, latex) and the nuisance parameters (names, priors, fixed values,
+# renames). The example harvests all of these from the built model.
+# ClipyPlanckModel reuses the clik objects that Cobaya loads here.
 #
-# To run an extended model, copy this file and promote the extension (mnu, nnu,
-# omk, nrun, ...) from a fixed value to a sampled parameter with its own
-# prior/ref/latex; the slow box, reference, and labels are then picked up
-# automatically (config.FAST is the only place the slow/fast split is declared).
+# You must import clipy before you build this model. This keeps the global JAX
+# mode of clipy on, so Cobaya's PlanckClik reuses the JAX-mode module.
+#
+# To run an extended model, copy this file. Then change the extension (mnu, nnu,
+# omk, nrun, ...) from a fixed value to a sampled parameter. Give it its own
+# prior, ref, and latex. The code then picks up the slow box, the reference, and
+# the labels automatically. config.FAST is the only place that declares the
+# slow/fast split.
 theory:
   camb:
     extra_args:

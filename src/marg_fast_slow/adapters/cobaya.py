@@ -67,8 +67,9 @@ class CobayaJoint:
         )
         self.model = get_model(info)
         self.all_names = tuple(self.model.parameterization.sampled_params())
-        # Either block may be given as None to be inferred as "the sampled
-        # parameters not in the other block", letting the YAML alone define it.
+        # You can set either block to None. The code then infers it as the
+        # sampled parameters that are not in the other block, so the YAML alone
+        # defines the split.
         if slow_names is None and fast_names is None:
             raise ValueError("provide at least one of slow_names or fast_names")
         if fast_names is None:
@@ -113,29 +114,29 @@ class CobayaJoint:
         return self.logpost_full(self.assemble(slow_params, fast_params))
 
     def evaluate(self, slow_params, fast_params) -> float:
-        """Run the full Cobaya pipeline at one point and populate the provider.
+        """Run the full Cobaya pipeline at one point and fill the provider.
 
-        Returns the finite log-posterior, or ``-inf`` if the theory failed at
-        this point.  After a finite return, :attr:`provider` holds the spectra
-        for ``slow_params``.  Cobaya's theory cache means repeated calls at a
-        fixed slow point with varying fast parameters do not re-run the theory.
+        Return the finite log-posterior, or ``-inf`` if the theory failed at this
+        point. After a finite return, :attr:`provider` holds the spectra for
+        ``slow_params``. Cobaya caches the theory. Thus repeated calls at a fixed
+        slow point with different fast parameters do not run the theory again.
         """
         theta = self.assemble(slow_params, fast_params)
         return float(self.model.logposterior(theta, make_finite=False).logpost)
 
     @property
     def provider(self):
-        """Cobaya provider holding the theory state of the last ``evaluate``."""
+        """The Cobaya provider that holds the theory state from the last ``evaluate``."""
         return self.model.provider
 
     def resolve_reference(self, slow_params, *, preconditioner=None, default_reference=None):
-        """Fast-space optimizer start and coordinate scales at a slow point.
+        """Give the fast-space optimizer start and the coordinate scales at a slow point.
 
-        With a ``preconditioner`` (a :class:`GaussianCovModel`), returns its
-        conditional mean and marginal scales; extra slow parameters absent from
-        the preconditioner are ignored by ``optimizer_coordinates``.  Without
-        one, returns ``default_reference`` and ``None`` (local-Hessian scaling
-        downstream).
+        If you give a ``preconditioner`` (a :class:`GaussianCovModel`), this
+        returns its conditional mean and marginal scales. ``optimizer_coordinates``
+        ignores the extra slow parameters that the preconditioner does not have.
+        If you give no preconditioner, this returns ``default_reference`` and
+        ``None`` (the code scales by the local Hessian downstream).
         """
         if preconditioner is None:
             if default_reference is None:

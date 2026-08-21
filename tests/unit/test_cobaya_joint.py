@@ -1,8 +1,8 @@
-"""Unit tests for the CobayaJoint theory-plumbing extension.
+"""Unit tests for the CobayaJoint slow/fast extension.
 
-These use a lightweight Cobaya model with an external Gaussian likelihood and
-no cosmological theory, so they exercise the slow/fast split and ``evaluate``
-without needing CAMB or any data.
+These tests use a simple Cobaya model with an external Gaussian likelihood and
+no cosmological theory. Thus they test the slow/fast split and ``evaluate``
+without CAMB or any data.
 """
 
 import numpy as np
@@ -14,7 +14,7 @@ from marg_fast_slow.adapters.cobaya import CobayaJoint
 
 
 def _gaussian_info():
-    """Three sampled params a, b, c with a separable Gaussian likelihood."""
+    """Build three sampled parameters a, b, c with a separable Gaussian likelihood."""
 
     def loglike(a, b, c):
         return -0.5 * (a**2 + b**2 + c**2)
@@ -37,7 +37,7 @@ def _gaussian_info():
 def test_slow_from_yaml_derives_complement_of_fast():
     joint = CobayaJoint(_gaussian_info(), None, fast_names=("c",))
     assert joint.fast_names == ("c",)
-    # slow = every sampled param that is not fast, in sampled order.
+    # slow = every sampled parameter that is not fast, in sampled order.
     assert joint.slow_names == ("a", "b")
     assert joint.slow_bounds.shape == (2, 2)
     assert joint.fast_bounds.shape == (1, 2)
@@ -59,8 +59,9 @@ def test_evaluate_matches_logpost_and_populates_finite():
     fast = np.array([1.0])
     value = joint.evaluate(slow, fast)
     assert np.isfinite(value)
-    # With uniform priors the log-posterior equals the log-likelihood up to the
-    # (constant) prior normalisation; evaluate must agree with logpost_slow_fast.
+    # With uniform priors, the log-posterior and the log-likelihood differ only by
+    # the constant prior normalisation. Thus evaluate must agree with
+    # logpost_slow_fast.
     assert value == pytest.approx(joint.logpost_slow_fast(slow, fast), rel=0, abs=1e-9)
 
 

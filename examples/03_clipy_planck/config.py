@@ -34,13 +34,13 @@ PRECONDITIONER_COVMAT = os.path.join(
 )
 
 YAML = os.path.join(HERE, "Clipy_Planck_LCDM.yaml")
-# The slow/fast split is declared by FAST alone (below): the slow parameters are
-# the sampled cosmological ones not in FAST. SLOW, its box (prior min/max), ref,
-# and labels are harvested from the Cobaya model further down, so an extended
-# model just needs a new sampled parameter (prior/ref/latex) in the YAML. The
-# getdist/covmat aliases (omegabh2, omegach2, theta) are declared as `renames:`
-# in the YAML and harvested into RENAME below, so the reference chain and covmat
-# resolve without a hand-kept namespace map.
+# FAST alone (below) declares the slow/fast split. The slow parameters are the
+# sampled cosmological parameters that are not in FAST. The code below harvests
+# SLOW, its box (prior min/max), its ref, and its labels from the Cobaya model.
+# Thus an extended model needs only a new sampled parameter (prior/ref/latex) in
+# the YAML. The YAML declares the getdist/covmat aliases (omegabh2, omegach2,
+# theta) as `renames:`. The code harvests them into RENAME below, so the
+# reference chain and the covmat resolve without a hand-kept namespace map.
 
 # The 21 marginalised nuisance names, in the order the reference/scale arrays
 # below use. Their bounds, fixed partners, priors, and labels are harvested from
@@ -72,14 +72,15 @@ from marg_fast_slow.adapters.cobaya import CobayaJoint as _CobayaJoint  # noqa: 
 # nuisance metadata, but it is NEVER evaluated. Evaluating plik in JAX mode
 # breaks Cobaya's current_logp (it indexes clipy's 0-d array), which is why the
 # per-point theory uses the separate stub model (JOINT) below.
-META_JOINT = _CobayaJoint(YAML, None, FAST)  # slow = sampled cosmology minus FAST
+META_JOINT = _CobayaJoint(YAML, None, FAST)  # slow = sampled cosmology not in FAST
 FAST_BOUNDS = np.asarray(META_JOINT.fast_bounds)  # Cobaya defaults (±5σ / uniform)
 FAST_LABELS = tuple(META_JOINT.fast_labels)
 
 _prior_info = META_JOINT.model.info()["params"]
 
-# Slow cosmology harvested from the same model: names (sampled minus FAST), box
-# (uniform-prior min/max), reference (the YAML `ref:` fiducials), and labels.
+# Harvest the slow cosmology from the same model: the names (sampled parameters
+# not in FAST), the box (uniform-prior min/max), the reference (the YAML `ref:`
+# values), and the labels.
 SLOW = tuple(META_JOINT.slow_names)
 SLOW_BOUNDS = np.asarray(META_JOINT.slow_bounds)
 SLOW_LABELS = tuple(META_JOINT.slow_labels)
@@ -136,11 +137,12 @@ FAST_FINITE_DIFFERENCE_SCALE = np.array(
     ]
 )
 
-# getdist/covmat name -> internal (Cobaya-sampled) name, harvested from the
-# renames Cobaya already knows: the 21 nuisances declare them in the Planck
-# package YAMLs; the 3 slow cosmology params declare them in Clipy_Planck_LCDM.yaml
-# (ombh2->omegabh2, omch2->omegach2, theta_MC_100->theta). Inverts Cobaya's
-# {sampled: [aliases]} so the covmat/reference-chain columns resolve.
+# Map each getdist/covmat name to its internal (Cobaya-sampled) name. Cobaya
+# already knows these renames. The 21 nuisances declare them in the Planck
+# package YAMLs. The 3 slow cosmology parameters declare them in
+# Clipy_Planck_LCDM.yaml (ombh2->omegabh2, omch2->omegach2, theta_MC_100->theta).
+# This code inverts Cobaya's {sampled: [aliases]} map, so the covmat columns and
+# the reference-chain columns resolve.
 RENAME = {
     alias: sampled
     for sampled, aliases in META_JOINT.model.parameterization.sampled_params_renames().items()

@@ -27,9 +27,10 @@ def load_reference_samples(config):
     )
     source_names = source.getParamNames().list()
     names = list(config.SLOW) + list(config.FAST)
-    # config.RENAME maps each getdist/covmat alias to its internal name; invert
-    # it to all aliases that resolve to a given internal name (a param may carry
-    # several) and try each against the chain columns.
+    # config.RENAME maps each getdist/covmat alias to its internal name. A given
+    # internal name can have more than one alias, so the code collects all aliases
+    # for each name. The lookup below then tries each alias against the chain
+    # columns.
     aliases_for = {name: [] for name in names}
     for alias, internal in config.RENAME.items():
         if internal in aliases_for:
@@ -394,10 +395,10 @@ def load_preconditioner(config):
 def build_model(config, *, use_preconditioner: bool = True) -> ClipyPlanckModel:
     """Build the configured clipy TTTEEE+lowT+lowE model."""
 
-    # Reuse the Cobaya model config already built (it drives CAMB and owns the
-    # clik objects). config.SLOW is the Cobaya-sampled cosmological namespace, so
-    # a slow vector in config.SLOW order assembles directly into the joint; the
-    # clik nuisance objects are reused directly by the JAX kernel.
+    # Reuse the Cobaya model config that is already built. It drives CAMB and
+    # owns the clik objects. config.SLOW holds the Cobaya-sampled cosmology names.
+    # Thus the code assembles a slow vector in config.SLOW order directly into the
+    # joint. The JAX kernel reuses the clik nuisance objects directly.
     joint = config.JOINT  # theory-only stub (per-point CAMB, safe to evaluate)
     likelihoods = {
         short: config.META_JOINT.model.likelihood[component].clik_likelihood
