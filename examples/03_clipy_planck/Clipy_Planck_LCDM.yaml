@@ -25,12 +25,12 @@ likelihood:
   planck_2018_lowl.EE_clik:
 params:
   ombh2:
-    prior: {min: 0.0213, max: 0.0238}
+    prior: {min: 0.021, max: 0.023}
     ref: 0.02235975
     renames: omegabh2
     latex: \Omega_\mathrm{b} h^2
   omch2:
-    prior: {min: 0.107, max: 0.130}
+    prior: {min: 0.11, max: 0.13}
     ref: 0.12020024
     renames: omegach2
     latex: \Omega_\mathrm{c} h^2
@@ -44,15 +44,15 @@ params:
     value: "lambda theta_MC_100: 1e-2*theta_MC_100"
     derived: false
   tau:
-    prior: {min: 0.01, max: 0.30}
+    prior: {min: 0.01, max: 0.1}
     ref: 0.05444509
     latex: \tau_\mathrm{reio}
   ns:
-    prior: {min: 0.935, max: 1.005}
+    prior: {min: 0.93, max: 1.0}
     ref: 0.96485744
     latex: n_\mathrm{s}
   logA:
-    prior: {min: 2.92, max: 3.42}
+    prior: {min: 2.92, max: 3.12}
     ref: 3.04473522
     drop: true
     latex: \ln(10^{10} A_\mathrm{s})

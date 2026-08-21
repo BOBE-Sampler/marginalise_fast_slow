@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+os.environ["XLA_FLAGS"] = "--xla_force_host_platform_device_count={}".format(os.cpu_count())
+
 import time
 
 import matplotlib
@@ -42,7 +44,7 @@ def main() -> None:
         save_dir=cfg.RESULTS_DIR,
         save=True,
         verbosity="INFO",
-        n_sobol_init=32,
+        n_sobol_init=64,
         optimizer="scipy",
         gp_kwargs={
             "lengthscale_prior": None,
@@ -56,17 +58,17 @@ def main() -> None:
     results = bobe.run(
         acq="wipstd",
         min_evals=75,
-        max_evals=500,
+        max_evals=750,
         max_gp_size=1_000,
         convergence_n_iters=2,
-        fit_n_points=10,
-        batch_size=5,
+        fit_n_points=20,
+        batch_size=10,
         ns_n_points=10,
         num_hmc_warmup=512,
         num_hmc_samples=4_096,
         mc_points_size=512,
         num_chains=6,
-        logz_threshold=0.25,
+        logz_threshold=0.5,
         do_final_ns=True,
     )
     if results is None:

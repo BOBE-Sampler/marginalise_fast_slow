@@ -373,11 +373,16 @@ def load_preconditioner(config):
     if not covmat or not chain_root or not os.path.isfile(covmat):
         print("clipy LCDM covariance unavailable; using local-Hessian scaling")
         return None
+    # The covmat holds only the LCDM slow parameters, so build the Gaussian over
+    # PRECONDITIONER_SLOW (the LCDM slow names). For an extended model this leaves
+    # out the extra slow params; optimizer_coordinates then ignores them. It
+    # defaults to config.SLOW, which equals the LCDM slow names for the LCDM model.
+    precond_slow = getattr(config, "PRECONDITIONER_SLOW", config.SLOW)
     try:
         preconditioner = load_gaussian_from_covmat(
             covmat,
             chain_root,
-            config.SLOW,
+            precond_slow,
             config.FAST,
             rename=config.RENAME,
             ignore_rows=config.REFERENCE_IGNORE_ROWS,

@@ -11,48 +11,70 @@ from marg_fast_slow import LaplaceISIntegrator
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-# The clik files are loaded by Cobaya (from its packages path) via the three
-# Planck likelihoods in Clipy_Planck_LCDM.yaml; the model reuses those objects,
-# so no clik paths are resolved here.
-# For an extended model, change the "base" directory to the model's chain
-# directory: "base_nnu_mnu" or "base_nrun_nrunrun".
+# Select the cosmological model with the MARG_MODEL environment variable.
+# "lcdm" (default), "nnu_mnu", or "nrun_nrunrun". Only the model-specific
+# settings below change with it (YAML, reference chain, run name). The slow/fast
+# split, the harvested metadata, and the integrator stay model-agnostic. The clik
+# files load through the Planck likelihoods in the selected YAML, so no clik paths
+# are resolved here.
+MODEL = os.environ.get("MARG_MODEL", "lcdm")
+_MODELS = {
+    "lcdm": {
+        "yaml": "Clipy_Planck_LCDM.yaml",
+        "chain_dir": "base",
+        "chain_root": "base_plikHM_TTTEEE_lowl_lowE",
+        "label": "Planck PLA TTTEEE+lowT+lowE reference",
+        "tag": "lcdm",
+    },
+    "nnu_mnu": {
+        "yaml": "Clipy_Planck_nnu_mnu.yaml",
+        "chain_dir": "base_nnu_mnu",
+        "chain_root": "base_nnu_mnu_plikHM_TTTEEE_lowl_lowE",
+        "label": "Planck PLA TTTEEE+lowT+lowE nnu+mnu reference",
+        "tag": "nnu_mnu",
+    },
+    "nrun_nrunrun": {
+        "yaml": "Clipy_Planck_nrun_nrunrun.yaml",
+        "chain_dir": "base_nrun_nrunrun",
+        "chain_root": "base_nrun_nrunrun_plikHM_TTTEEE_lowl_lowE",
+        "label": "Planck PLA TTTEEE+lowT+lowE nrun+nrunrun reference",
+        "tag": "nrun_nrunrun",
+    },
+}
+if MODEL not in _MODELS:
+    raise ValueError(f"unknown MARG_MODEL {MODEL!r}; choose from {sorted(_MODELS)}")
+_MODEL = _MODELS[MODEL]
+
+# The reference chain and covmat for the selected model (getdist post-processed).
 REFERENCE_DIRECTORY = os.path.join(
-    HERE,
-    "chains",
-    "base",
-    "plikHM_TTTEEE_lowl_lowE",
+    HERE, "chains", _MODEL["chain_dir"], "plikHM_TTTEEE_lowl_lowE"
 )
-# For an extended model, change the chain root filename:
-# "base_nnu_mnu_plikHM_TTTEEE_lowl_lowE" or
-# "base_nrun_nrunrun_plikHM_TTTEEE_lowl_lowE".
-REFERENCE_CHAIN_ROOT = os.path.join(
-    REFERENCE_DIRECTORY,
-    "base_plikHM_TTTEEE_lowl_lowE",
-)
-# For an extended model, update the label (for example "... nnu+mnu reference").
-REFERENCE_LABEL = "Planck PLA TTTEEE+lowT+lowE reference"
+REFERENCE_CHAIN_ROOT = os.path.join(REFERENCE_DIRECTORY, _MODEL["chain_root"])
+REFERENCE_LABEL = _MODEL["label"]
 REFERENCE_IGNORE_ROWS = 0.3
+
 # The preconditioner conditions the nuisance (fast) space, so it stays on the
-# LCDM base covmat and chain for every model. For an extended model, do NOT
-# leave PRECONDITIONER_CHAIN_ROOT tied to REFERENCE_CHAIN_ROOT above. Point both
-# lines below at the LCDM base explicitly (the LCDM REFERENCE_DIRECTORY and
-# "base_plikHM_TTTEEE_lowl_lowE..."). build_model must then build the
-# preconditioner over the LCDM slow names + FAST (a PRECONDITIONER_SLOW subset),
-# because the LCDM covmat has none of the extra slow params. base_nrun_nrunrun
-# has no covmat of its own, so it also preconditions off the LCDM base.
+# LCDM base covmat and chain for every model, not the selected model's chain.
+# build_model builds it over PRECONDITIONER_SLOW + FAST (the LCDM slow names),
+# because the LCDM covmat has none of the extra slow params; optimizer_coordinates
+# then ignores the extra slow params. This also covers nrun_nrunrun, which has no
+# covmat of its own.
 # Future option (deferred, needs testing): build the preconditioner over the FAST
 # block only (marginal nuisance start). It then needs no slow parameters at all,
 # so every model shares one path. Test first that it does not slow the optimizer.
-PRECONDITIONER_CHAIN_ROOT = REFERENCE_CHAIN_ROOT
-PRECONDITIONER_COVMAT = os.path.join(
-    REFERENCE_DIRECTORY,
-    "dist",
-    "base_plikHM_TTTEEE_lowl_lowE.covmat",
+_LCDM_DIRECTORY = os.path.join(HERE, "chains", "base", "plikHM_TTTEEE_lowl_lowE")
+PRECONDITIONER_CHAIN_ROOT = os.path.join(
+    _LCDM_DIRECTORY, "base_plikHM_TTTEEE_lowl_lowE"
 )
+PRECONDITIONER_COVMAT = os.path.join(
+    _LCDM_DIRECTORY, "dist", "base_plikHM_TTTEEE_lowl_lowE.covmat"
+)
+# The slow names present in the LCDM covmat. build_model builds the preconditioner
+# over these plus FAST, so extended slow params (nnu/mnu, nrun/nrunrun) are left
+# out and handled by optimizer_coordinates.
+PRECONDITIONER_SLOW = ("ombh2", "omch2", "theta_MC_100", "tau", "ns", "logA")
 
-# For an extended model, point at that model's YAML:
-# "Clipy_Planck_nnu_mnu.yaml" or "Clipy_Planck_nrun_nrunrun.yaml".
-YAML = os.path.join(HERE, "Clipy_Planck_LCDM.yaml")
+YAML = os.path.join(HERE, _MODEL["yaml"])
 # FAST alone (below) declares the slow/fast split. The slow parameters are the
 # sampled cosmological parameters that are not in FAST. The code below harvests
 # SLOW, its box (prior min/max), its ref, and its labels from the Cobaya model.
@@ -188,9 +210,8 @@ INTEGRATOR = LaplaceISIntegrator(
     coordinate_scale=True,
 )
 
-# For an extended model, change the "lcdm" tag to the model tag
-# ("nnu_mnu" or "nrun_nrunrun"), so its results write to a separate file.
-NAME = f"clipy_plik_ttteee_lowl_lcdm_{INTEGRATOR.method}"
+# The run name carries the model tag, so each model writes to a separate file.
+NAME = f"clipy_plik_ttteee_lowl_{_MODEL['tag']}_{INTEGRATOR.method}"
 RESULTS_DIR = os.path.join(HERE, "results")
 
 RUN_FAST_RESAMPLING = False
