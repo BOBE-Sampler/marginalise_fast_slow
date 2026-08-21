@@ -40,6 +40,9 @@ REFERENCE_IGNORE_ROWS = 0.3
 # preconditioner over the LCDM slow names + FAST (a PRECONDITIONER_SLOW subset),
 # because the LCDM covmat has none of the extra slow params. base_nrun_nrunrun
 # has no covmat of its own, so it also preconditions off the LCDM base.
+# Future option (deferred, needs testing): build the preconditioner over the FAST
+# block only (marginal nuisance start). It then needs no slow parameters at all,
+# so every model shares one path. Test first that it does not slow the optimizer.
 PRECONDITIONER_CHAIN_ROOT = REFERENCE_CHAIN_ROOT
 PRECONDITIONER_COVMAT = os.path.join(
     REFERENCE_DIRECTORY,
