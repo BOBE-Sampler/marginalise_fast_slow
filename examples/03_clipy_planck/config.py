@@ -14,18 +14,32 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # The clik files are loaded by Cobaya (from its packages path) via the three
 # Planck likelihoods in Clipy_Planck_LCDM.yaml; the model reuses those objects,
 # so no clik paths are resolved here.
+# For an extended model, change the "base" directory to the model's chain
+# directory: "base_nnu_mnu" or "base_nrun_nrunrun".
 REFERENCE_DIRECTORY = os.path.join(
     HERE,
     "chains",
     "base",
     "plikHM_TTTEEE_lowl_lowE",
 )
+# For an extended model, change the chain root filename:
+# "base_nnu_mnu_plikHM_TTTEEE_lowl_lowE" or
+# "base_nrun_nrunrun_plikHM_TTTEEE_lowl_lowE".
 REFERENCE_CHAIN_ROOT = os.path.join(
     REFERENCE_DIRECTORY,
     "base_plikHM_TTTEEE_lowl_lowE",
 )
+# For an extended model, update the label (for example "... nnu+mnu reference").
 REFERENCE_LABEL = "Planck PLA TTTEEE+lowT+lowE reference"
 REFERENCE_IGNORE_ROWS = 0.3
+# The preconditioner conditions the nuisance (fast) space, so it stays on the
+# LCDM base covmat and chain for every model. For an extended model, do NOT
+# leave PRECONDITIONER_CHAIN_ROOT tied to REFERENCE_CHAIN_ROOT above. Point both
+# lines below at the LCDM base explicitly (the LCDM REFERENCE_DIRECTORY and
+# "base_plikHM_TTTEEE_lowl_lowE..."). build_model must then build the
+# preconditioner over the LCDM slow names + FAST (a PRECONDITIONER_SLOW subset),
+# because the LCDM covmat has none of the extra slow params. base_nrun_nrunrun
+# has no covmat of its own, so it also preconditions off the LCDM base.
 PRECONDITIONER_CHAIN_ROOT = REFERENCE_CHAIN_ROOT
 PRECONDITIONER_COVMAT = os.path.join(
     REFERENCE_DIRECTORY,
@@ -33,6 +47,8 @@ PRECONDITIONER_COVMAT = os.path.join(
     "base_plikHM_TTTEEE_lowl_lowE.covmat",
 )
 
+# For an extended model, point at that model's YAML:
+# "Clipy_Planck_nnu_mnu.yaml" or "Clipy_Planck_nrun_nrunrun.yaml".
 YAML = os.path.join(HERE, "Clipy_Planck_LCDM.yaml")
 # FAST alone (below) declares the slow/fast split. The slow parameters are the
 # sampled cosmological parameters that are not in FAST. The code below harvests
@@ -169,6 +185,8 @@ INTEGRATOR = LaplaceISIntegrator(
     coordinate_scale=True,
 )
 
+# For an extended model, change the "lcdm" tag to the model tag
+# ("nnu_mnu" or "nrun_nrunrun"), so its results write to a separate file.
 NAME = f"clipy_plik_ttteee_lowl_lcdm_{INTEGRATOR.method}"
 RESULTS_DIR = os.path.join(HERE, "results")
 
