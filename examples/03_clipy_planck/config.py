@@ -12,11 +12,11 @@ from marg_fast_slow import LaplaceISIntegrator
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # Select the cosmological model with the MARG_MODEL environment variable.
-# "lcdm" (default), "nnu_mnu", or "nrun_nrunrun". Only the model-specific
-# settings below change with it (YAML, reference chain, run name). The slow/fast
-# split, the harvested metadata, and the integrator stay model-agnostic. The clik
-# files load through the Planck likelihoods in the selected YAML, so no clik paths
-# are resolved here.
+# "lcdm" (default), "omegak", "nnu_mnu", or "nrun_nrunrun". Only the
+# model-specific settings below change with it (YAML, reference chain, run name).
+# The slow/fast split, harvested metadata, and integrator stay model-agnostic.
+# The clik files load through the Planck likelihoods in the selected YAML, so no
+# clik paths are resolved here.
 MODEL = os.environ.get("MARG_MODEL", "lcdm")
 _MODELS = {
     "lcdm": {
@@ -25,6 +25,13 @@ _MODELS = {
         "chain_root": "base_plikHM_TTTEEE_lowl_lowE",
         "label": "Planck PLA TTTEEE+lowT+lowE reference",
         "tag": "lcdm",
+    },
+    "omegak": {
+        "yaml": "Clipy_Planck_omegak.yaml",
+        "chain_dir": "base_omegak",
+        "chain_root": "base_omegak_plikHM_TTTEEE_lowl_lowE",
+        "label": "Planck PLA TTTEEE+lowT+lowE LCDM+Omk reference",
+        "tag": "omegak",
     },
     "nnu_mnu": {
         "yaml": "Clipy_Planck_nnu_mnu.yaml",
@@ -57,8 +64,8 @@ REFERENCE_IGNORE_ROWS = 0.3
 # LCDM base covmat and chain for every model, not the selected model's chain.
 # build_model builds it over PRECONDITIONER_SLOW + FAST (the LCDM slow names),
 # because the LCDM covmat has none of the extra slow params; optimizer_coordinates
-# then ignores the extra slow params. This also covers nrun_nrunrun, which has no
-# covmat of its own.
+# then ignores the extra slow params. This also covers omegak and nrun_nrunrun;
+# the latter has no covmat of its own.
 # Future option (deferred, needs testing): build the preconditioner over the FAST
 # block only (marginal nuisance start). It then needs no slow parameters at all,
 # so every model shares one path. Test first that it does not slow the optimizer.
@@ -70,8 +77,8 @@ PRECONDITIONER_COVMAT = os.path.join(
     _LCDM_DIRECTORY, "dist", "base_plikHM_TTTEEE_lowl_lowE.covmat"
 )
 # The slow names present in the LCDM covmat. build_model builds the preconditioner
-# over these plus FAST, so extended slow params (nnu/mnu, nrun/nrunrun) are left
-# out and handled by optimizer_coordinates.
+# over these plus FAST, so extended slow params (omk, nnu/mnu, nrun/nrunrun) are
+# left out and handled by optimizer_coordinates.
 PRECONDITIONER_SLOW = ("ombh2", "omch2", "theta_MC_100", "tau", "ns", "logA")
 
 YAML = os.path.join(HERE, _MODEL["yaml"])
@@ -199,7 +206,7 @@ FAST_BATCH_SIZE = 256
 GRADIENT_STEP_FRACTION = 0.02
 HESSIAN_STEP_FRACTION = 0.10
 INTEGRATOR = LaplaceISIntegrator(
-    n_draws=4096,
+    n_draws=8192,
     covariance_scale=1.3**2,
     seed=42,
     use_common_randoms=True,
