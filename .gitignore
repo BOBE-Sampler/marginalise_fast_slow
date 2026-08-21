@@ -190,3 +190,4 @@ examples/*/*.png
 .cursorindexingignore
 /examples/chains
 *.sh
+/examples/04_spt_candl/cosmopower_models
