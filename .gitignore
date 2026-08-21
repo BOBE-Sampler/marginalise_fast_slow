@@ -181,6 +181,9 @@ examples/*/cache/
 examples/*/*.npz
 examples/*/*.pdf
 examples/*/*.png
+*.sh
+/examples/04_spt_candl/cosmopower_models
+*.DS_Store
 
 # Cursor  
 #  Cursor is an AI-powered code editor.`.cursorignore` specifies files/directories to 
@@ -188,6 +191,3 @@ examples/*/*.png
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
-/examples/chains
-*.sh
-/examples/04_spt_candl/cosmopower_models
