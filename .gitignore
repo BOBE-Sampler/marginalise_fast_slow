@@ -191,3 +191,4 @@ examples/*/*.png
 /examples/chains
 *.sh
 /examples/04_spt_candl/cosmopower_models
+*.DS_Store
