@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 
+import jax.numpy as jnp
 import numpy as np
 
 from marg_fast_slow.utils import ensure_bounds
@@ -46,8 +47,8 @@ class CobayaJoint:
     def __init__(
         self,
         input_file_or_dict,
-        slow_names: Sequence[str],
-        fast_names: Sequence[str],
+        slow_names: Sequence[str] | None,
+        fast_names: Sequence[str] | None,
         *,
         confidence_for_unbounded: float = 0.9999995,
         drop_params: Sequence[str] = (),
@@ -65,9 +66,23 @@ class CobayaJoint:
             extra_params=extra_params,
         )
         self.model = get_model(info)
-        self.slow_names = tuple(slow_names)
-        self.fast_names = tuple(fast_names)
         self.all_names = tuple(self.model.parameterization.sampled_params())
+        # You can set either block to None. The code then infers it as the
+        # sampled parameters that are not in the other block, so the YAML alone
+        # defines the split.
+        if slow_names is None and fast_names is None:
+            raise ValueError("provide at least one of slow_names or fast_names")
+        if fast_names is None:
+            self.slow_names = tuple(slow_names)
+            slow_set = set(self.slow_names)
+            self.fast_names = tuple(n for n in self.all_names if n not in slow_set)
+        elif slow_names is None:
+            self.fast_names = tuple(fast_names)
+            fast_set = set(self.fast_names)
+            self.slow_names = tuple(n for n in self.all_names if n not in fast_set)
+        else:
+            self.slow_names = tuple(slow_names)
+            self.fast_names = tuple(fast_names)
         missing = set(self.slow_names + self.fast_names) ^ set(self.all_names)
         if missing:
             raise ValueError(
@@ -97,6 +112,39 @@ class CobayaJoint:
 
     def logpost_slow_fast(self, slow_params, fast_params) -> float:
         return self.logpost_full(self.assemble(slow_params, fast_params))
+
+    def evaluate(self, slow_params, fast_params) -> float:
+        """Run the full Cobaya pipeline at one point and fill the provider.
+
+        Return the finite log-posterior, or ``-inf`` if the theory failed at this
+        point. After a finite return, :attr:`provider` holds the spectra for
+        ``slow_params``. Cobaya caches the theory. Thus repeated calls at a fixed
+        slow point with different fast parameters do not run the theory again.
+        """
+        theta = self.assemble(slow_params, fast_params)
+        return float(self.model.logposterior(theta, make_finite=False).logpost)
+
+    @property
+    def provider(self):
+        """The Cobaya provider that holds the theory state from the last ``evaluate``."""
+        return self.model.provider
+
+    def resolve_reference(self, slow_params, *, preconditioner=None, default_reference=None):
+        """Give the fast-space optimizer start and the coordinate scales at a slow point.
+
+        If you give a ``preconditioner`` (a :class:`GaussianCovModel`), this
+        returns its conditional mean and marginal scales. ``optimizer_coordinates``
+        ignores the extra slow parameters that the preconditioner does not have.
+        If you give no preconditioner, this returns ``default_reference`` and
+        ``None`` (the code scales by the local Hessian downstream).
+        """
+        if preconditioner is None:
+            if default_reference is None:
+                raise ValueError("provide a preconditioner or a default_reference")
+            return jnp.asarray(default_reference, dtype=float), None
+        return preconditioner.optimizer_coordinates(
+            slow_params, self.slow_names, self.fast_bounds
+        )
 
     def freeze(self, slow_params) -> FastProblem:
         slow_params = np.asarray(slow_params, dtype=float)

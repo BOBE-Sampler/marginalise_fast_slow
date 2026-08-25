@@ -119,18 +119,25 @@ only the post-processing stage from an existing chain:
 python resample_fast.py
 ```
 
-Recovery writes a weighted GetDist chain containing all six slow and 21 fast
-parameters, a fast-only comparison, and a complete joint comparison against
-the reference chain. The full chain and fast-only plot retain all importance
-proposals. The joint plot uses one conditional draw per resampled slow point so
-GetDist smoothing reflects the number of independent slow locations.
+Recovery writes a weighted GetDist chain containing all selected slow
+cosmological parameters and 21 fast parameters, a fast-only comparison, and a
+complete joint comparison against the reference chain. The full chain and
+fast-only plot retain all importance proposals. The joint plot uses one
+conditional draw per resampled slow point so GetDist smoothing reflects the
+number of independent slow locations.
 
-The additional `Clipy_Planck_nnu_mnu.yaml` and
-`Clipy_Planck_nrun_nrunrun.yaml` configurations match the two extended-model
-reference chains bundled under `chains/base_nnu_mnu/` and
-`chains/base_nrun_nrunrun/`. They use only the same three Planck likelihood
-components through Clipy; no external BAO likelihood is included. Submit them
-with `run_nnu_mnu_mcmc.sh` and `run_nrun_nrunrun_mcmc.sh`, respectively.
+The additional `Clipy_Planck_omegak.yaml`, `Clipy_Planck_nnu_mnu.yaml`, and
+`Clipy_Planck_nrun_nrunrun.yaml` configurations match the extended-model
+reference chains bundled under `chains/base_omegak/`, `chains/base_nnu_mnu/`,
+and `chains/base_nrun_nrunrun/`. They use only the same three Planck likelihood
+components through Clipy; no external BAO likelihood is included. Select a
+model through `MARG_MODEL` when running any of the analysis scripts:
+
+```bash
+MARG_MODEL=omegak python run_marg.py
+MARG_MODEL=nnu_mnu python run_marg.py
+MARG_MODEL=nrun_nrunrun python run_marg.py
+```
 
 The default 256 slow points and 16,384 proposals per conditional make recovery
 substantially more expensive than the slow-only plot. Increase

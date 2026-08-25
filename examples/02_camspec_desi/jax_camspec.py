@@ -167,7 +167,7 @@ class JaxCamSpecModel:
         return jnp.concatenate(values) if values else jnp.empty((0,), dtype=float)
 
     def _theory_vector(self):
-        spectra = self.likelihood.provider.get_Cl(ell_factor=True)
+        spectra = self.joint.provider.get_Cl(ell_factor=True)
         tt = spectra["tt"]
         te = spectra["te"]
         ee = spectra["ee"]
@@ -185,21 +185,15 @@ class JaxCamSpecModel:
 
     def freeze(self, slow_params) -> FastProblem:
         slow_params = np.asarray(slow_params, dtype=float)
-        if self.preconditioner is None:
-            reference = self.reference
-            coordinate_scale = None
-            optimizer_source = "local Hessian"
-        else:
-            reference, coordinate_scale = self.preconditioner.optimizer_coordinates(
-                slow_params,
-                self.slow_names,
-                self.fast_bounds,
-            )
-            optimizer_source = "LCDM covariance"
-        posterior = self.model.logposterior(
-            self.joint.assemble(slow_params, reference)
+        reference, coordinate_scale = self.joint.resolve_reference(
+            slow_params,
+            preconditioner=self.preconditioner,
+            default_reference=self.reference,
         )
-        baseline = float(posterior.logpost)
+        optimizer_source = (
+            "local Hessian" if self.preconditioner is None else "LCDM covariance"
+        )
+        baseline = self.joint.evaluate(slow_params, reference)
         if not np.isfinite(baseline):
             return FastProblem(
                 names=self.fast_names,

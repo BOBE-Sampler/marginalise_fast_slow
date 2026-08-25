@@ -15,30 +15,6 @@ from marg_fast_slow import FastProblem, load_gaussian_from_covmat
 from marg_fast_slow.utils import ensure_bounds
 
 
-def default_cosmo_to_camb(slow: Mapping[str, float], lmax: int):
-    """Build CAMB parameters from the CosmoMC-style LCDM coordinates."""
-
-    import camb
-
-    pars = camb.CAMBparams()
-    cosmology = {
-        "ombh2": slow["omegabh2"],
-        "omch2": slow["omegach2"],
-        "tau": slow["tau"],
-        "mnu": 0.06,
-        "omk": 0.0,
-    }
-    if "theta" in slow:
-        cosmology["cosmomc_theta"] = slow["theta"] / 100.0
-    else:
-        cosmology["H0"] = slow["H0"]
-    pars.set_cosmology(**cosmology)
-    pars.InitPower.set_params(As=1.0e-10 * np.exp(slow["logA"]), ns=slow["ns"])
-    pars.set_for_lmax(int(lmax), lens_potential_accuracy=1)
-    pars.WantTensors = False
-    return pars
-
-
 def load_reference_samples(config):
     """Return the configured reference chain with clipy parameter names."""
 
@@ -50,15 +26,18 @@ def load_reference_samples(config):
         settings={"ignore_rows": config.REFERENCE_IGNORE_ROWS},
     )
     source_names = source.getParamNames().list()
-    inverse_rename = {target: original for original, target in config.RENAME.items()}
     names = list(config.SLOW) + list(config.FAST)
-    aliases = getattr(config, "REFERENCE_PARAMETER_ALIASES", {})
+    # config.RENAME maps each getdist/covmat alias to its internal name. A given
+    # internal name can have more than one alias, so the code collects all aliases
+    # for each name. The lookup below then tries each alias against the chain
+    # columns.
+    aliases_for = {name: [] for name in names}
+    for alias, internal in config.RENAME.items():
+        if internal in aliases_for:
+            aliases_for[internal].append(alias)
 
     def source_column(name: str) -> int:
-        candidates = [name]
-        candidates.extend(aliases.get(name, ()))
-        if name in inverse_rename:
-            candidates.append(inverse_rename[name])
+        candidates = [name, *aliases_for.get(name, ())]
         for candidate in candidates:
             if candidate in source_names:
                 return source_names.index(candidate)
@@ -89,12 +68,13 @@ class ClipyPlanckModel:
 
     def __init__(
         self,
-        clik_files: Mapping[str, str],
+        likelihoods: Mapping[str, object],
         slow_names: Sequence[str],
         fast_names: Sequence[str],
         slow_bounds,
         fast_bounds,
         *,
+        joint,
         fixed_nuisance: Mapping[str, float],
         extra_priors: Mapping,
         reference,
@@ -103,30 +83,31 @@ class ClipyPlanckModel:
         slow_labels: Sequence[str] | None = None,
         fast_labels: Sequence[str] | None = None,
         batch_size: int = 256,
-        lmax_padding: int = 500,
         gradient_step_fraction: float = 0.02,
         hessian_step_fraction: float = 0.10,
     ) -> None:
-        import clipy
-
-        if not clik_files:
-            raise ValueError("at least one clipy likelihood file is required")
-        self.likelihoods = {
-            name: clipy.clik(filename) for name, filename in clik_files.items()
-        }
-        if "highl" not in self.likelihoods:
-            raise ValueError("clik_files must contain the highl likelihood")
+        if "highl" not in likelihoods:
+            raise ValueError("likelihoods must contain the highl component")
+        self.likelihoods = dict(likelihoods)
         # Foreground and calibration priors belong to the joint likelihood and
         # must be counted once, not once per clik component.
         self.likelihoods["highl"].set_priors(extra_priors, std=True)
         # Retain the old attribute for callers that inspect the high-ell object.
         self.likelihood = self.likelihoods["highl"]
+        # Cobaya model supplying the CMB theory (CAMB) and the clik objects. It
+        # includes the Planck likelihoods, so ``evaluate`` also computes plik,
+        # but its value is used only for the theory-failure guard.
+        self.joint = joint
         self.slow_names = tuple(slow_names)
         self.fast_names = tuple(fast_names)
         self.slow_labels = tuple(slow_labels or slow_names)
         self.fast_labels = tuple(fast_labels or fast_names)
         self.slow_bounds = ensure_bounds(slow_bounds, ndim=len(self.slow_names))
         self.fast_bounds = ensure_bounds(fast_bounds, ndim=len(self.fast_names))
+        # The theory joint carries only cosmological params (its nuisances live
+        # in the separate metadata model), so evaluate() takes an empty fast
+        # vector; its finiteness reflects only whether CAMB accepted the point.
+        self._fast_probe = np.zeros(len(self.joint.fast_names), dtype=float)
         self.reference = jnp.asarray(reference, dtype=float)
         self.finite_difference_scale = jnp.asarray(finite_difference_scale, dtype=float)
         self.preconditioner = preconditioner
@@ -174,7 +155,6 @@ class ClipyPlanckModel:
             int(np.max(np.asarray(likelihood.lmax)))
             for likelihood in self.likelihoods.values()
         )
-        self._camb_lmax = self._data_lmax + int(lmax_padding)
         self._theory_cache: dict[bytes, jax.Array] = {}
         self._fixed_items = tuple(self.fixed_nuisance.items())
         self._build_fast_likelihood()
@@ -236,35 +216,35 @@ class ClipyPlanckModel:
             for name, likelihood in self.likelihoods.items()
         }
 
-    def _slow_dict(self, slow_params) -> dict[str, float]:
-        values = np.asarray(slow_params, dtype=float)
-        if values.shape != (len(self.slow_names),):
-            raise ValueError("slow_params must have shape (n_slow,)")
-        return dict(zip(self.slow_names, map(float, values), strict=True))
-
     def theory_cls(self, slow_params):
-        """Return raw CMB spectra in clipy's six-spectrum layout."""
+        """Return raw CMB spectra in clipy's six-spectrum layout via Cobaya."""
 
-        import camb
-
-        slow = self._slow_dict(slow_params)
-        cache_key = np.round(np.fromiter(slow.values(), dtype=float), 12).tobytes()
+        slow = np.asarray(slow_params, dtype=float)
+        cache_key = np.round(slow, 12).tobytes()
         if cache_key in self._theory_cache:
             return self._theory_cache[cache_key]
-
-        pars = default_cosmo_to_camb(slow, self._camb_lmax)
-        results = camb.get_results(pars)
-        spectra = results.get_cmb_power_spectra(pars, CMB_unit="muK", raw_cl=True)
-        total = np.asarray(spectra["total"])
-        theory = np.zeros((6, self._data_lmax + 1))
-        final_ell = min(self._data_lmax, len(total) - 1)
-        theory[0, : final_ell + 1] = total[: final_ell + 1, 0]
-        theory[1, : final_ell + 1] = total[: final_ell + 1, 1]
-        theory[2, : final_ell + 1] = total[: final_ell + 1, 2]
-        theory[3, : final_ell + 1] = total[: final_ell + 1, 3]
-        result = jnp.asarray(theory)
+        baseline = self.joint.evaluate(slow, self._fast_probe)
+        if not np.isfinite(baseline):
+            raise ValueError("Cobaya theory failed at the requested slow point")
+        result = self._provider_theory()
         self._theory_cache[cache_key] = result
         return result
+
+    def _provider_theory(self):
+        """Reshape the last Cobaya theory into clipy's (6, lmax+1) raw-Cl grid.
+
+        Rows are TT, EE, BB, TE with TB and EB left as zeros, matching clipy's
+        six-spectrum layout. ``get_Cl(ell_factor=False, units="FIRASmuK2")``
+        returns raw C_l in muK^2, the convention the clik files expect.
+        """
+        spectra = self.joint.provider.get_Cl(ell_factor=False, units="FIRASmuK2")
+        n = self._data_lmax + 1
+        theory = np.zeros((6, n))
+        theory[0, :] = np.asarray(spectra["tt"])[:n]
+        theory[1, :] = np.asarray(spectra["ee"])[:n]
+        theory[2, :] = np.asarray(spectra["bb"])[:n]
+        theory[3, :] = np.asarray(spectra["te"])[:n]
+        return jnp.asarray(theory)
 
     def _evaluate_batch(self, theory, points):
         points = jnp.asarray(points, dtype=float)
@@ -319,7 +299,7 @@ class ClipyPlanckModel:
 
     def freeze(self, slow_params) -> FastProblem:
         slow_params = jnp.asarray(slow_params, dtype=float)
-        theory = self.theory_cls(slow_params)
+        slow_np = np.asarray(slow_params, dtype=float)
         if self.preconditioner is None:
             reference = self.reference
             coordinate_scale = None
@@ -331,6 +311,35 @@ class ClipyPlanckModel:
                 self.fast_bounds,
             )
             optimizer_source = "LCDM covariance"
+
+        # Compute the theory once, guarding against a slow point CAMB rejects.
+        # The clik kernel is the full Planck likelihood, so no offset anchoring
+        # is applied; only the theory source changed.
+        cache_key = np.round(slow_np, 12).tobytes()
+        if cache_key in self._theory_cache:
+            theory = self._theory_cache[cache_key]
+        else:
+            baseline = self.joint.evaluate(slow_np, self._fast_probe)
+            if not np.isfinite(baseline):
+                return FastProblem(
+                    names=self.fast_names,
+                    log_density=lambda fast: jnp.asarray(-jnp.inf),
+                    bounds=self.fast_bounds,
+                    reference=reference,
+                    coordinate_scale=coordinate_scale,
+                    batch_log_density=lambda points: jnp.full(len(points), -jnp.inf),
+                    gradient=lambda fast: jnp.zeros(len(self.fast_names)),
+                    hessian=lambda fast: jnp.zeros(
+                        (len(self.fast_names), len(self.fast_names))
+                    ),
+                    metadata={
+                        "slow_params": slow_params,
+                        "baseline": baseline,
+                        "optimizer_source": optimizer_source,
+                    },
+                )
+            theory = self._provider_theory()
+            self._theory_cache[cache_key] = theory
 
         def log_density(fast):
             return self._log_density(theory, fast)
@@ -364,11 +373,16 @@ def load_preconditioner(config):
     if not covmat or not chain_root or not os.path.isfile(covmat):
         print("clipy LCDM covariance unavailable; using local-Hessian scaling")
         return None
+    # The covmat holds only the LCDM slow parameters, so build the Gaussian over
+    # PRECONDITIONER_SLOW (the LCDM slow names). For an extended model this leaves
+    # out the extra slow params; optimizer_coordinates then ignores them. It
+    # defaults to config.SLOW, which equals the LCDM slow names for the LCDM model.
+    precond_slow = getattr(config, "PRECONDITIONER_SLOW", config.SLOW)
     try:
         preconditioner = load_gaussian_from_covmat(
             covmat,
             chain_root,
-            config.SLOW,
+            precond_slow,
             config.FAST,
             rename=config.RENAME,
             ignore_rows=config.REFERENCE_IGNORE_ROWS,
@@ -386,12 +400,23 @@ def load_preconditioner(config):
 def build_model(config, *, use_preconditioner: bool = True) -> ClipyPlanckModel:
     """Build the configured clipy TTTEEE+lowT+lowE model."""
 
+    # Reuse the Cobaya model config that is already built. It drives CAMB and
+    # owns the clik objects. config.SLOW holds the Cobaya-sampled cosmology names.
+    # Thus the code assembles a slow vector in config.SLOW order directly into the
+    # joint. The JAX kernel reuses the clik nuisance objects directly.
+    joint = config.JOINT  # theory-only stub (per-point CAMB, safe to evaluate)
+    likelihoods = {
+        short: config.META_JOINT.model.likelihood[component].clik_likelihood
+        for short, component in config.CLIK_COMPONENTS.items()
+    }
+
     return ClipyPlanckModel(
-        config.CLIK_FILES,
+        likelihoods,
         config.SLOW,
         config.FAST,
         config.SLOW_BOUNDS,
         config.FAST_BOUNDS,
+        joint=joint,
         fixed_nuisance=config.FIXED_NUISANCE,
         extra_priors=config.EXTRA_PRIORS,
         reference=config.FAST_REFERENCE,
