@@ -291,7 +291,7 @@ def _build_integrator(kind: str, *, seed: int, use_common_randoms: bool):
 
 # Select the fast-space integrator with the MARG_INTEGRATOR environment
 # variable (default: laplace_is).
-INTEGRATOR_KIND = os.environ.get("MARG_INTEGRATOR", "laplace_is")
+INTEGRATOR_KIND = os.environ.get("MARG_INTEGRATOR", "bounded_laplace_is")
 INTEGRATOR = _build_integrator(
     INTEGRATOR_KIND, seed=42, use_common_randoms=True
 )
