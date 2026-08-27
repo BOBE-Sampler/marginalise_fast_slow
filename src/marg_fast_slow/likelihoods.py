@@ -6,7 +6,7 @@ import json
 import threading
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -349,6 +349,14 @@ class MarginalizedLogLikelihood:
     integrator: FastIntegrator
     keep_state: bool = True
     diagnostic_recorder: IntegratorDiagnosticRecorder | None = None
+    # Constant added to every returned log marginal likelihood. The integrators
+    # compute the *unnormalised* fast integral int_B exp(l_s(f)) df, i.e. the
+    # marginal without the flat fast-prior normalisation 1/V_fast. Set
+    # logz_offset = -log V_fast to turn logz into the proper prior-normalised
+    # marginal likelihood, so BOBE's evidence matches a Cobaya/PolyChord run over
+    # the full slow+fast space (which normalises every prior). Default 0.0 keeps
+    # the legacy unnormalised convention.
+    logz_offset: float = 0.0
 
     def __post_init__(self) -> None:
         self.state: IntegratorState | None = None
@@ -362,6 +370,12 @@ class MarginalizedLogLikelihood:
             problem = self.model.freeze(slow_params)
             state = self.state if self.keep_state else None
             result = self.integrator.integrate(problem, state=state)
+            if self.logz_offset:
+                # Prior-normalise the marginal likelihood. Only logz is shifted;
+                # the fast-conditional samples/weights used by resampling are
+                # left untouched (a constant shift cancels in their normalised
+                # importance weights).
+                result = replace(result, logz=result.logz + self.logz_offset)
         except Exception as error:
             if self.diagnostic_recorder is not None:
                 self.diagnostic_recorder.record(

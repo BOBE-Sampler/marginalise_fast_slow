@@ -28,8 +28,14 @@ def build_bobe_marginal_likelihood(
     minus_inf: float = -1e100,
     keep_state: bool = True,
     diagnostic_recorder=None,
+    logz_offset: float = 0.0,
 ):
-    """Return a BOBE ``Likelihood`` wrapping a marginalised fast/slow model."""
+    """Return a BOBE ``Likelihood`` wrapping a marginalised fast/slow model.
+
+    ``logz_offset`` is added to every marginal log-likelihood; pass
+    ``-log V_fast`` (the log fast-prior volume) to prior-normalise the marginal
+    so BOBE's evidence matches a Cobaya/PolyChord run over the full space.
+    """
 
     Likelihood = _require_bobe()
     marginal = MarginalizedLogLikelihood(
@@ -37,6 +43,7 @@ def build_bobe_marginal_likelihood(
         integrator,
         keep_state=keep_state,
         diagnostic_recorder=diagnostic_recorder,
+        logz_offset=logz_offset,
     )
     names = list(param_list or getattr(model, "slow_names"))
     labels = list(param_labels or getattr(model, "slow_labels", names))
