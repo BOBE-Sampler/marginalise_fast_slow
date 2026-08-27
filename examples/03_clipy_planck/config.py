@@ -15,13 +15,9 @@ from marg_fast_slow import (
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-# Select the cosmological model with the MARG_MODEL environment variable.
-# "lcdm" (default), "omegak", "nnu_mnu", "nnu_nrun", "nnu_yhe", or
-# "nrun_nrunrun". Only the model-specific settings below change with it (YAML,
-# reference chain, run name).
-# The slow/fast split, harvested metadata, and integrator stay model-agnostic.
-# The clik files load through the Planck likelihoods in the selected YAML, so no
-# clik paths are resolved here.
+# Cosmological model, chosen by the MARG_MODEL env var (default "lcdm"). Only the
+# per-model settings below change with it; the slow/fast split, harvested metadata,
+# and integrator are model-agnostic. clik files load via the selected YAML.
 MODEL = os.environ.get("MARG_MODEL", "lcdm")
 _MODELS = {
     "lcdm": {
@@ -79,15 +75,12 @@ REFERENCE_CHAIN_ROOT = os.path.join(REFERENCE_DIRECTORY, _MODEL["chain_root"])
 REFERENCE_LABEL = _MODEL["label"]
 REFERENCE_IGNORE_ROWS = 0.3
 
-# The preconditioner conditions the nuisance (fast) space, so it stays on the
-# LCDM base covmat and chain for every model, not the selected model's chain.
-# build_model builds it over PRECONDITIONER_SLOW + FAST (the LCDM slow names),
-# because the LCDM covmat has none of the extra slow params; optimizer_coordinates
-# then ignores the extra slow params. This gives every extended model the same
-# nuisance-space initialization regardless of its additional cosmology.
-# Future option (deferred, needs testing): build the preconditioner over the FAST
-# block only (marginal nuisance start). It then needs no slow parameters at all,
-# so every model shares one path. Test first that it does not slow the optimizer.
+# The preconditioner conditions the fast space, so it always uses the LCDM base
+# covmat/chain, not the selected model's. build_model builds it over
+# PRECONDITIONER_SLOW + FAST; extended slow params (absent from the LCDM covmat)
+# are handled by optimizer_coordinates, so every model gets the same nuisance-space
+# init. (Deferred: building over FAST only would drop slow params; test that it
+# does not slow the optimizer first.)
 _LCDM_DIRECTORY = os.path.join(HERE, "chains", "base", "plikHM_TTTEEE_lowl_lowE")
 PRECONDITIONER_CHAIN_ROOT = os.path.join(
     _LCDM_DIRECTORY, "base_plikHM_TTTEEE_lowl_lowE"
@@ -95,19 +88,14 @@ PRECONDITIONER_CHAIN_ROOT = os.path.join(
 PRECONDITIONER_COVMAT = os.path.join(
     _LCDM_DIRECTORY, "dist", "base_plikHM_TTTEEE_lowl_lowE.covmat"
 )
-# The slow names present in the LCDM covmat. build_model builds the preconditioner
-# over these plus FAST, so extended slow params (omk, nnu/mnu, nnu/nrun,
-# nnu/YHe, nrun/nrunrun) are left out and handled by optimizer_coordinates.
+# The slow names present in the LCDM covmat (extended slow params are left out).
 PRECONDITIONER_SLOW = ("ombh2", "omch2", "theta_MC_100", "tau", "ns", "logA")
 
 YAML = os.path.join(HERE, _MODEL["yaml"])
-# FAST alone (below) declares the slow/fast split. The slow parameters are the
-# sampled cosmological parameters that are not in FAST. The code below harvests
-# SLOW, its box (prior min/max), its ref, and its labels from the Cobaya model.
-# Thus an extended model needs only a new sampled parameter (prior/ref/latex) in
-# the YAML. The YAML declares the getdist/covmat aliases (omegabh2, omegach2,
-# theta) as `renames:`. The code harvests them into RENAME below, so the
-# reference chain and the covmat resolve without a hand-kept namespace map.
+# FAST (below) declares the slow/fast split: slow = sampled cosmology not in FAST.
+# SLOW, its box, ref, and labels are harvested from the Cobaya model, so an
+# extended model needs only a new sampled parameter in the YAML. The YAML's
+# getdist/covmat aliases (`renames:`) are harvested into RENAME below.
 
 # The 21 marginalised nuisance names, in the order the reference/scale arrays
 # below use. Their bounds, fixed partners, priors, and labels are harvested from
@@ -129,16 +117,14 @@ CLIK_COMPONENTS = {
     "lowE": "planck_2018_lowl.EE_clik",
 }
 
-# Build the Cobaya model once and harvest the nuisance metadata it already
-# defines. clipy is imported first so Cobaya's PlanckClik reuses the JAX-mode
-# module. JOINT is reused by build_model; the model does not rebuild it.
+# Build the Cobaya model once and harvest nuisance metadata from it. Import clipy
+# first so Cobaya's PlanckClik reuses the JAX-mode module.
 import clipy as _clipy  # noqa: E402,F401  (ensure JAX mode before Cobaya builds clik)
 from marg_fast_slow.adapters.cobaya import CobayaJoint as _CobayaJoint  # noqa: E402
 
-# META_JOINT is the full plik model: it owns the clik objects and defines all
-# nuisance metadata, but it is NEVER evaluated. Evaluating plik in JAX mode
-# breaks Cobaya's current_logp (it indexes clipy's 0-d array), which is why the
-# per-point theory uses the separate stub model (JOINT) below.
+# META_JOINT owns the clik objects and all nuisance metadata but is NEVER
+# evaluated (plik in JAX mode breaks Cobaya's current_logp); per-point theory uses
+# the JOINT stub below instead.
 META_JOINT = _CobayaJoint(YAML, None, FAST)  # slow = sampled cosmology not in FAST
 FAST_BOUNDS = np.asarray(META_JOINT.fast_bounds)  # Cobaya defaults (±5σ / uniform)
 FAST_LABELS = tuple(META_JOINT.fast_labels)
@@ -168,10 +154,43 @@ EXTRA_PRIORS = {
 # The single non-Gaussian nuisance prior: a linear combination on (ksz_norm, A_sz).
 EXTRA_PRIORS[("ksz_norm", "A_sz")] = ("linear combination", [1.0, 1.6], 9.5, 9.0)
 
-# JOINT is a theory-only stub sharing the same cosmology: CAMB + a Cl-requesting
-# likelihood, no clik. Its logposterior runs only CAMB, so it is safe to
-# evaluate per slow point (no JAX-clik indexing crash) and its provider yields
-# the same spectra plik would request.
+# --- Prior-normalisation offset (BOBE raw marginal -> Cobaya/PolyChord scale) ---
+# Integrators return the *unnormalised* fast integral int_B exp(l_s(f)) df; a
+# Cobaya/PolyChord run integrates against the *normalised* joint prior, so the two
+# evidences differ by a fixed constant Delta over the fast priors:
+#     log Z_BOBE = log Z_poly + Delta,   LOGZ_OFFSET = -Delta,
+#     Delta = sum_uniform log(range_i) + sum_gaussian 0.5 log(2 pi sigma_i^2).
+# Uniform nuisances contribute log(range) (Cobaya divides by the range, BOBE does
+# not); Gaussian nuisances contribute 0.5 log(2 pi sigma^2) (Cobaya's dist:norm is
+# normalised, the clik folds in the bare -0.5 z^2, both truncate at the same box).
+# The joint SZ prior (unnormalised both sides) and the slow prior (normalised both
+# sides) cancel. Matches the standard Planck Cobaya priors; verified against
+# Cobaya+PolyChord on a reduced subset to ~1 sigma. Override with MARG_LOGZ_OFFSET:
+# "auto" (default) = -Delta, "0"/"none"/"raw" = legacy unnormalised, or a float.
+_gaussian_fast_sigma = {
+    name: float(value[1])
+    for name, value in EXTRA_PRIORS.items()
+    if isinstance(name, str)
+}
+_fast_bounds_map = dict(zip(FAST, map(tuple, FAST_BOUNDS), strict=True))
+LOG_FAST_PRIOR_VOLUME = float(
+    sum(
+        0.5 * np.log(2.0 * np.pi * _gaussian_fast_sigma[name] ** 2)
+        if name in _gaussian_fast_sigma
+        else np.log(_fast_bounds_map[name][1] - _fast_bounds_map[name][0])
+        for name in FAST
+    )
+)
+_logz_offset_env = os.environ.get("MARG_LOGZ_OFFSET", "auto").strip().lower()
+if _logz_offset_env in ("auto", "", "prior", "normalise", "normalize"):
+    LOGZ_OFFSET = -LOG_FAST_PRIOR_VOLUME
+elif _logz_offset_env in ("0", "0.0", "none", "off", "raw", "legacy"):
+    LOGZ_OFFSET = 0.0
+else:
+    LOGZ_OFFSET = float(_logz_offset_env)
+
+# JOINT is a theory-only stub (CAMB + a Cl-requesting likelihood, no clik). Safe to
+# evaluate per slow point, and its provider yields the spectra plik would request.
 from cobaya.yaml import yaml_load as _yaml_load  # noqa: E402
 
 _data_lmax = max(int(np.max(np.asarray(lk.lmax))) for lk in _clik.values())
@@ -204,12 +223,9 @@ FAST_FINITE_DIFFERENCE_SCALE = np.array(
     ]
 )
 
-# Map each getdist/covmat name to its internal (Cobaya-sampled) name. Cobaya
-# already knows these renames. The 21 nuisances declare them in the Planck
-# package YAMLs. The 3 slow cosmology parameters declare them in
-# Clipy_Planck_LCDM.yaml (ombh2->omegabh2, omch2->omegach2, theta_MC_100->theta).
-# This code inverts Cobaya's {sampled: [aliases]} map, so the covmat columns and
-# the reference-chain columns resolve.
+# Map each getdist/covmat alias to its internal Cobaya-sampled name by inverting
+# Cobaya's {sampled: [aliases]} map, so the covmat and reference-chain columns
+# resolve. Renames are declared in the Planck package YAMLs and the model YAML.
 RENAME = {
     alias: sampled
     for sampled, aliases in META_JOINT.model.parameterization.sampled_params_renames().items()
@@ -266,14 +282,11 @@ def _build_integrator(kind: str, *, seed: int, use_common_randoms: bool):
             **_FIT_KWARGS,
         )
     if kind == "bounded_laplace_is":
-        # Bounded Laplace plus a residual importance-sampling correction for
-        # non-Gaussian fast conditionals. On the real clipy conditional the
-        # truncated-proposal ESS is only a few percent and the MAP often sits on
-        # the boundary (box probability ~1e-3), so the residual budget is raised:
-        # more draws lower the residual Monte-Carlo noise, and a larger candidate
-        # multiplier lets the rejection sampler fill those draws at tight-box
-        # points (fill ratio = multiplier * box_probability) instead of falling
-        # back to the plain bounded-Laplace value.
+        # Bounded Laplace + residual IS for non-Gaussian conditionals. clipy's MAP
+        # often sits on the boundary (box prob ~1e-3), so the residual budget is
+        # raised: more draws cut MC noise, and a large candidate multiplier (fill
+        # ratio = multiplier * box_probability) lets the rejection sampler fill
+        # draws at tight-box points instead of falling back to bounded Laplace.
         return BoundedLaplaceISIntegrator(
             box_probability_draws=BOX_PROBABILITY_DRAWS,
             n_residual_draws=2_048,
@@ -301,21 +314,16 @@ NAME = f"clipy_plik_ttteee_lowl_{_MODEL['tag']}_{INTEGRATOR.method}"
 RESULTS_DIR = os.path.join(HERE, "results")
 
 RUN_FAST_RESAMPLING = False
-# Recovery uses the bounded-Laplace importance sampler: it draws from the
-# non-inflated bounded-quadratic proposal (scale 1.0), which keeps more mass
-# inside the box at near-boundary MAPs than the old inflated laplace_is proposal,
-# and its residual weights (logp_true - log_quadratic) are exactly the importance
-# weights recovery needs. The nnu_mnu conditionals often place the MAP on a tight
-# boundary (box probability ~1e-3); the fill ratio is
-# max_candidate_multiplier * box_probability, so 2000 admits points down to
-# ~5e-4. Any point that still cannot be filled is skipped with zero weight by the
-# fault-tolerant resampler rather than aborting the whole recovery.
+# Recovery uses the bounded-Laplace importance sampler: its residual weights
+# (logp_true - log_quadratic) are exactly the importance weights recovery needs,
+# and its non-inflated proposal keeps more mass in the box at near-boundary MAPs.
+# nnu_mnu MAPs often sit on a tight boundary (box prob ~1e-3); with fill ratio =
+# max_candidate_multiplier * box_probability, 2000 admits points down to ~5e-4.
+# Points that still cannot be filled are skipped with zero weight (fault-tolerant).
 RESAMPLING_INTEGRATOR = BoundedLaplaceISIntegrator(
-    # Fast draws retained per slow point. This sets the recovered-chain size
-    # (N_RESAMPLED_SLOW * n_residual_draws rows); 512 keeps the joint chain near
-    # ~60 MB instead of ~230 MB. Filling is unaffected (it depends on
-    # max_candidate_multiplier * box_probability, not the draw count); only the
-    # per-point ESS scales with this number.
+    # Fast draws kept per slow point -> chain size N_RESAMPLED_SLOW * this. 512
+    # keeps the joint chain ~60 MB (vs ~230 MB). Only per-point ESS scales with it;
+    # filling depends on max_candidate_multiplier * box_probability, not this count.
     n_residual_draws=512,
     max_candidate_multiplier=2_000.0,
     box_probability_draws=BOX_PROBABILITY_DRAWS,
@@ -330,9 +338,8 @@ RESAMPLING_INTEGRATOR = BoundedLaplaceISIntegrator(
     coordinate_scale=True,
 )
 N_RESAMPLED_SLOW = 256
-# Hard degeneracy floor on the conditional ESS. Scaled with n_residual_draws so
-# the effective ESS/N gate matches the previous 1.0-at-2048 setting: reducing the
-# draw count 4x would otherwise newly trip this floor at points that were fine.
+# Hard floor on the conditional ESS, scaled with n_residual_draws so the ESS/N
+# gate matches the previous 1.0-at-2048 setting after the 4x draw reduction.
 MIN_CONDITIONAL_ESS = 0.25
 WARN_CONDITIONAL_ESS_FRACTION = 0.01
 LOW_ESS_ACTION = "warn"

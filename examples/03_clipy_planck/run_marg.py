@@ -126,8 +126,16 @@ def main(*, n_reference_init: int = 0, reference_init_seed: int = 0) -> None:
         name=cfg.NAME,
         keep_state=False,
         diagnostic_recorder=diagnostic_recorder,
+        logz_offset=cfg.LOGZ_OFFSET,
     )
     print(f"recording integrator diagnostics -> {diagnostic_path}")
+    print(
+        f"prior-normalisation offset: logz_offset={cfg.LOGZ_OFFSET:.6f} "
+        f"(log fast-prior volume={cfg.LOG_FAST_PRIOR_VOLUME:.6f}); "
+        "BOBE logZ is on the Cobaya/PolyChord scale"
+        if cfg.LOGZ_OFFSET
+        else "prior-normalisation offset disabled (raw unnormalised marginal)"
+    )
 
     train_x = draw_reference_slow_points(n_reference_init, reference_init_seed)
     train_y = evaluate_reference_points(likelihood, train_x)
