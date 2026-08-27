@@ -16,6 +16,21 @@ BatchLogDensity = Callable[[Array], Array]
 ValueAndGradient = Callable[[Array], tuple[Array, Array]]
 
 
+class IntegrationFailure(RuntimeError):
+    """Typed failure raised when an integral cannot be estimated safely."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        reason: str,
+        diagnostics: Mapping[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.reason = str(reason)
+        self.diagnostics = dict(diagnostics or {})
+
+
 @dataclass(slots=True)
 class FastProblem:
     """Fast-parameter integration problem at one fixed slow point.
@@ -42,12 +57,15 @@ class FastProblem:
         if self.reference is None:
             reference = bounds_midpoint(bounds) if bounds is not None else jnp.zeros(len(self.names))
         else:
-            reference = jnp.asarray(self.reference, dtype=float)
+            reference = jnp.asarray(self.reference, dtype=jnp.float64)
         if reference.shape != (len(self.names),):
             raise ValueError("reference must have shape (n_fast,)")
         object.__setattr__(self, "reference", reference)
         if self.coordinate_scale is not None:
-            coordinate_scale = jnp.asarray(self.coordinate_scale, dtype=float)
+            coordinate_scale = jnp.asarray(
+                self.coordinate_scale,
+                dtype=jnp.float64,
+            )
             if coordinate_scale.shape != (len(self.names),):
                 raise ValueError("coordinate_scale must have shape (n_fast,)")
             if not bool(jnp.all(jnp.isfinite(coordinate_scale) & (coordinate_scale > 0.0))):
@@ -59,28 +77,46 @@ class FastProblem:
         return len(self.names)
 
     def evaluate(self, x: Array) -> float:
-        return float(self.log_density(jnp.asarray(x, dtype=float)))
+        return float(self.log_density(jnp.asarray(x, dtype=jnp.float64)))
 
     def evaluate_batch(self, xs: Array):
-        xs = jnp.asarray(xs, dtype=float)
+        xs = jnp.asarray(xs, dtype=jnp.float64)
         if xs.ndim != 2 or xs.shape[1] != self.dim:
             raise ValueError("xs must have shape (n_points, n_fast)")
         if self.batch_log_density is not None:
-            return jnp.asarray(self.batch_log_density(xs), dtype=float)
+            return jnp.asarray(self.batch_log_density(xs), dtype=jnp.float64)
         try:
-            return jnp.asarray(jax.vmap(self.log_density)(xs), dtype=float)
+            return jnp.asarray(
+                jax.vmap(self.log_density)(xs),
+                dtype=jnp.float64,
+            )
         except Exception:
-            return jnp.array([self.evaluate(x) for x in xs], dtype=float)
+            return jnp.array(
+                [self.evaluate(x) for x in xs],
+                dtype=jnp.float64,
+            )
 
     def gradient_at(self, x: Array):
         if self.gradient is not None:
-            return jnp.asarray(self.gradient(jnp.asarray(x, dtype=float)), dtype=float)
-        return jnp.asarray(jax.grad(self.log_density)(jnp.asarray(x, dtype=float)), dtype=float)
+            return jnp.asarray(
+                self.gradient(jnp.asarray(x, dtype=jnp.float64)),
+                dtype=jnp.float64,
+            )
+        return jnp.asarray(
+            jax.grad(self.log_density)(jnp.asarray(x, dtype=jnp.float64)),
+            dtype=jnp.float64,
+        )
 
     def hessian_at(self, x: Array):
         if self.hessian is not None:
-            return jnp.asarray(self.hessian(jnp.asarray(x, dtype=float)), dtype=float)
-        return jnp.asarray(jax.hessian(self.log_density)(jnp.asarray(x, dtype=float)), dtype=float)
+            return jnp.asarray(
+                self.hessian(jnp.asarray(x, dtype=jnp.float64)),
+                dtype=jnp.float64,
+            )
+        return jnp.asarray(
+            jax.hessian(self.log_density)(jnp.asarray(x, dtype=jnp.float64)),
+            dtype=jnp.float64,
+        )
 
 
 class FastSlowModel(Protocol):

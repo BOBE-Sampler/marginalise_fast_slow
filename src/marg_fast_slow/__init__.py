@@ -16,11 +16,17 @@ from .integrators.base import (  # noqa: E402
     GridIntegrator,
     UniformGridIntegrator,
 )
-from .integrators.laplace import LaplaceIntegrator, LaplaceISIntegrator  # noqa: E402
+from .integrators.laplace import (
+    BoundedLaplaceISIntegrator,
+    BoundedLaplaceIntegrator,
+    LaplaceIntegrator,
+    LaplaceISIntegrator,
+)  # noqa: E402
 from .integrators.nested import NautilusIntegrator  # noqa: E402
 from .integrators.vegas import VegasIntegrator  # noqa: E402
 from .likelihoods import (  # noqa: E402
     GaussianCovModel,
+    IntegratorDiagnosticRecorder,
     MarginalizedLogLikelihood,
     gaussian_from_samples,
     load_gaussian_from_chain,
@@ -31,16 +37,26 @@ from .resampling import (  # noqa: E402
     resample_joint_posterior,
     systematic_resample,
 )
-from .types import FastProblem, FastSlowModel, IntegratorState, MarginalResult  # noqa: E402
+from .types import (
+    FastProblem,
+    FastSlowModel,
+    IntegrationFailure,
+    IntegratorState,
+    MarginalResult,
+)  # noqa: E402
 
 __all__ = [
     "AnalyticGaussianIntegrator",
+    "BoundedLaplaceISIntegrator",
+    "BoundedLaplaceIntegrator",
     "FastIntegrator",
     "FastProblem",
     "FastSlowModel",
     "GaussHermiteIntegrator",
     "GaussianCovModel",
     "GridIntegrator",
+    "IntegrationFailure",
+    "IntegratorDiagnosticRecorder",
     "IntegratorState",
     "LaplaceIntegrator",
     "LaplaceISIntegrator",

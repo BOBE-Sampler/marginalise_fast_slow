@@ -109,9 +109,19 @@ def symmetrise(matrix) -> np.ndarray:
     return 0.5 * (matrix + matrix.T)
 
 
-def cholesky_with_jitter(matrix, jitter: float = 1e-10, max_tries: int = 8) -> tuple[np.ndarray, float]:
+def cholesky_with_jitter(
+    matrix,
+    jitter: float = 1e-10,
+    max_tries: int = 8,
+) -> tuple[np.ndarray, float]:
+    """Cholesky factor a symmetric matrix, adding jitter only if required."""
+
     matrix = symmetrise(matrix)
-    eye = np.eye(matrix.shape[0])
+    eye = np.eye(matrix.shape[0], dtype=np.float64)
+    try:
+        return np.linalg.cholesky(matrix), 0.0
+    except np.linalg.LinAlgError:
+        pass
     current = float(jitter)
     for _ in range(max_tries):
         try:
@@ -126,6 +136,106 @@ def regularise_positive_definite(matrix, floor: float = 1e-10) -> np.ndarray:
     values, vectors = np.linalg.eigh(matrix)
     values = np.clip(values, floor, None)
     return symmetrise((vectors * values) @ vectors.T)
+
+
+def regularise_hessian_precision(
+    hessian,
+    *,
+    absolute_floor: float = 1e-10,
+    relative_floor: float = 1e-8,
+    max_condition: float = 1e8,
+    diagonal_shrinkage: float = 0.0,
+    min_scale: float = 1e-12,
+) -> tuple[np.ndarray, np.ndarray, dict[str, float | int | bool | str]]:
+    """Return a scale-aware positive precision and its covariance.
+
+    ``hessian`` is the negative log-density Hessian in scaled coordinates.
+    Eigenvalue flooring and the condition cap construct a numerically safe
+    proposal; they do not alter the target used by importance sampling.
+    """
+
+    if absolute_floor <= 0.0:
+        raise ValueError("absolute_floor must be positive")
+    if relative_floor < 0.0:
+        raise ValueError("relative_floor must be non-negative")
+    if not np.isfinite(max_condition) or max_condition < 1.0:
+        raise ValueError("max_condition must be finite and at least one")
+    if not 0.0 <= diagonal_shrinkage <= 1.0:
+        raise ValueError("diagonal_shrinkage must lie in [0, 1]")
+
+    matrix = symmetrise(hessian).astype(np.float64, copy=False)
+    if not np.all(np.isfinite(matrix)):
+        raise ValueError("Hessian contains non-finite entries")
+    try:
+        raw_eigenvalues, eigenvectors = np.linalg.eigh(matrix)
+    except np.linalg.LinAlgError as exc:
+        raise ValueError("Hessian eigendecomposition failed") from exc
+
+    raw_min = float(np.min(raw_eigenvalues))
+    raw_max = float(np.max(raw_eigenvalues))
+    spectral_scale = max(
+        float(np.max(np.abs(raw_eigenvalues))),
+        float(min_scale),
+    )
+    relative_value = float(relative_floor) * spectral_scale
+    fallback = raw_max <= 0.0
+
+    if fallback:
+        # In scaled coordinates, a positive diagonal based on the observed
+        # curvature is a conservative prior-scale proposal fallback. If the
+        # diagonal is also uninformative, this reduces to an isotropic matrix.
+        condition_floor = spectral_scale / float(max_condition)
+        floor = max(float(absolute_floor), relative_value, condition_floor)
+        diagonal = np.maximum(np.abs(np.diag(matrix)), floor)
+        if not np.any(diagonal > floor):
+            diagonal = np.full(matrix.shape[0], spectral_scale, dtype=np.float64)
+            diagonal = np.maximum(diagonal, floor)
+        regularised_precision = np.diag(diagonal)
+        n_floored = matrix.shape[0]
+        fallback_kind = "scaled_diagonal"
+    else:
+        condition_floor = raw_max / float(max_condition)
+        floor = max(float(absolute_floor), relative_value, condition_floor)
+        regularised_eigenvalues = np.maximum(raw_eigenvalues, floor)
+        n_floored = int(np.sum(raw_eigenvalues < floor))
+        regularised_precision = symmetrise(
+            (eigenvectors * regularised_eigenvalues) @ eigenvectors.T
+        )
+        fallback_kind = "none"
+
+    covariance = np.linalg.inv(regularised_precision)
+    covariance = symmetrise(covariance)
+    if diagonal_shrinkage:
+        diagonal_covariance = np.diag(np.diag(covariance))
+        covariance = symmetrise(
+            (1.0 - diagonal_shrinkage) * covariance
+            + diagonal_shrinkage * diagonal_covariance
+        )
+        regularised_precision = symmetrise(np.linalg.inv(covariance))
+
+    regularised_eigenvalues = np.linalg.eigvalsh(regularised_precision)
+    regularised_min = float(np.min(regularised_eigenvalues))
+    regularised_max = float(np.max(regularised_eigenvalues))
+    raw_condition = raw_max / raw_min if raw_min > 0.0 else float("inf")
+    diagnostics: dict[str, float | int | bool | str] = {
+        "hessian_raw_min_eigenvalue": raw_min,
+        "hessian_raw_max_eigenvalue": raw_max,
+        "hessian_regularized_min_eigenvalue": regularised_min,
+        "hessian_regularized_max_eigenvalue": regularised_max,
+        "hessian_n_floored_eigenvalues": n_floored,
+        "hessian_raw_condition": float(raw_condition),
+        "hessian_regularized_condition": float(
+            regularised_max / regularised_min
+        ),
+        "hessian_absolute_floor": float(absolute_floor),
+        "hessian_relative_floor": float(relative_floor),
+        "hessian_applied_floor": float(floor),
+        "max_proposal_condition": float(max_condition),
+        "covariance_diagonal_shrinkage": float(diagonal_shrinkage),
+        "hessian_fallback_used": bool(fallback),
+        "hessian_fallback": fallback_kind,
+    }
+    return regularised_precision, covariance, diagnostics
 
 
 def covariance_from_hessian(hessian, floor: float = 1e-10) -> np.ndarray:
@@ -152,9 +262,9 @@ def covariance_diagnostics(covariance) -> dict[str, float]:
 
 
 def gaussian_logpdf(points, mean, covariance):
-    points = jnp.atleast_2d(jnp.asarray(points, dtype=float))
-    mean = jnp.asarray(mean, dtype=float)
-    covariance = jnp.asarray(covariance, dtype=float)
+    points = jnp.atleast_2d(jnp.asarray(points, dtype=jnp.float64))
+    mean = jnp.asarray(mean, dtype=jnp.float64)
+    covariance = jnp.asarray(covariance, dtype=jnp.float64)
     diff = points - mean
     precision = jnp.linalg.inv(covariance)
     quad = jnp.einsum("ni,ij,nj->n", diff, precision, diff)
@@ -170,15 +280,21 @@ class GaussianProposal:
     covariance: object
 
     def __post_init__(self) -> None:
-        self.mean = jnp.asarray(self.mean, dtype=float)
-        self.covariance = jnp.asarray(self.covariance, dtype=float)
+        self.mean = jnp.asarray(self.mean, dtype=jnp.float64)
+        self.covariance = jnp.asarray(self.covariance, dtype=jnp.float64)
 
     def standard_to_physical(self, standard_normals):
         chol, _ = cholesky_with_jitter(self.covariance)
-        return self.mean + jnp.asarray(standard_normals, dtype=float) @ jnp.asarray(chol).T
+        return self.mean + jnp.asarray(
+            standard_normals, dtype=jnp.float64
+        ) @ jnp.asarray(chol, dtype=jnp.float64).T
 
     def sample(self, key, n_draws: int):
-        standard_normals = jax.random.normal(key, (n_draws, len(self.mean)))
+        standard_normals = jax.random.normal(
+            key,
+            (n_draws, len(self.mean)),
+            dtype=jnp.float64,
+        )
         return self.standard_to_physical(standard_normals), standard_normals
 
     def log_prob(self, points):

@@ -12,7 +12,35 @@ from marg_fast_slow import (
     resample_joint_posterior,
     systematic_resample,
 )
-from marg_fast_slow.types import IntegratorState
+from marg_fast_slow.types import IntegrationFailure, IntegratorState
+
+
+class _FlakyIntegrator(FastIntegrator):
+    """Conditional integrator that raises IntegrationFailure on chosen calls.
+
+    Returns 64 uniformly weighted draws on every other call, so the resampler
+    can exercise its zero-weight skip path deterministically.
+    """
+
+    method = "flaky"
+
+    def __init__(self, *, fail_on_call=None, always_fail=False):
+        self.fail_on_call = fail_on_call
+        self.always_fail = always_fail
+        self.calls = 0
+
+    def integrate(self, problem, state=None):
+        self.calls += 1
+        if self.always_fail or self.calls == self.fail_on_call:
+            raise IntegrationFailure("boom", reason="test")
+        key = state.random_key if state is not None else jax.random.PRNGKey(0)
+        draws = jax.random.normal(key, (64, problem.dim))
+        return MarginalResult(
+            logz=0.0,
+            method=self.method,
+            samples=draws,
+            log_weights=jnp.zeros(64),
+        )
 
 
 def test_systematic_resample_reproduces_weight_proportions():
@@ -79,13 +107,69 @@ def test_joint_resampling_requires_sample_producing_integrator():
         fast_names=["fast"],
     )
 
-    with pytest.raises(TypeError, match="does not return conditional samples"):
+    # A non-sample-producing integrator yields no usable draws at every slow
+    # point; the fault-tolerant resampler skips them all and then raises a clear
+    # error rather than returning an empty posterior.
+    with pytest.raises(
+        RuntimeError, match="conditional samples and log_weights"
+    ):
         resample_joint_posterior(
             model,
             slow_samples=jnp.array([[0.0]]),
             slow_weights=jnp.ones(1),
             conditional_integrator=LaplaceIntegrator(),
             n_slow=1,
+        )
+
+
+def _two_param_model():
+    return GaussianCovModel(
+        mean=jnp.zeros(2),
+        covariance=jnp.array([[1.0, 0.8], [0.8, 1.0]]),
+        param_names=["slow", "fast"],
+        slow_names=["slow"],
+        fast_names=["fast"],
+        bounds={"slow": (-10.0, 10.0), "fast": (-10.0, 10.0)},
+    )
+
+
+def test_joint_resampling_skips_integration_failures_with_zero_weight():
+    model = _two_param_model()
+    # Three unique slow rows are visited in ascending order (calls 1, 2, 3);
+    # fail the middle one (slow value 0.0, source row 1).
+    integrator = _FlakyIntegrator(fail_on_call=2)
+    result = resample_joint_posterior(
+        model,
+        slow_samples=jnp.array([[-1.0], [0.0], [1.0]]),
+        slow_weights=jnp.array([0.3, 0.4, 0.3]),
+        conditional_integrator=integrator,
+        n_slow=90,
+        seed=3,
+        min_ess=1.0,
+        warn_ess_fraction=0.0,
+    )
+
+    assert result.diagnostics["n_unique_slow"] == 3
+    assert result.diagnostics["n_failed_slow"] == 1
+    assert result.diagnostics["n_succeeded_slow"] == 2
+    assert 1 in np.asarray(result.diagnostics["failed_source_indices"]).tolist()
+    # No draws survive from the failed slow value (0.0); its mass is redistributed.
+    surviving = np.unique(np.round(np.asarray(result.slow_samples[:, 0]), 6))
+    assert 0.0 not in surviving.tolist()
+    assert set(surviving.tolist()) == {-1.0, 1.0}
+    np.testing.assert_allclose(jnp.sum(result.weights), 1.0, atol=1e-12)
+
+
+def test_joint_resampling_raises_when_every_point_fails():
+    model = _two_param_model()
+    with pytest.raises(RuntimeError, match="all .* conditional integrations failed"):
+        resample_joint_posterior(
+            model,
+            slow_samples=jnp.array([[-1.0], [1.0]]),
+            slow_weights=jnp.array([0.5, 0.5]),
+            conditional_integrator=_FlakyIntegrator(always_fail=True),
+            n_slow=20,
+            seed=1,
         )
 
 

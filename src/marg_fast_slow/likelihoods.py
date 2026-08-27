@@ -2,15 +2,141 @@
 
 from __future__ import annotations
 
+import json
+import threading
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 import jax.numpy as jnp
 import numpy as np
 
 from marg_fast_slow.integrators.base import FastIntegrator
-from marg_fast_slow.types import FastProblem, FastSlowModel, IntegratorState, MarginalResult
+from marg_fast_slow.types import (
+    FastProblem,
+    FastSlowModel,
+    IntegrationFailure,
+    IntegratorState,
+    MarginalResult,
+)
 from marg_fast_slow.utils import bounds_from_mapping, ensure_bounds
+
+
+def _json_compatible(value: Any) -> Any:
+    """Convert NumPy/JAX values to objects accepted by ``json.dumps``."""
+
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return value
+    if isinstance(value, Mapping):
+        return {str(key): _json_compatible(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_compatible(item) for item in value]
+
+    array = np.asarray(value)
+    if array.ndim == 0:
+        return _json_compatible(array.item())
+    return array.tolist()
+
+
+@dataclass
+class IntegratorDiagnosticRecorder:
+    """Append one JSON record for each marginal-likelihood evaluation.
+
+    The file is opened only while writing a completed record, so every line is
+    flushed to disk immediately. Raw importance samples and weights are not
+    recorded; their scalar summaries already live in ``result.diagnostics``.
+    """
+
+    path: str | Path
+    overwrite: bool = True
+
+    def __post_init__(self) -> None:
+        self.path = Path(self.path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self.overwrite:
+            self.path.write_text("", encoding="utf-8")
+        self._lock = threading.Lock()
+        self._n_records = 0
+
+    @property
+    def n_records(self) -> int:
+        return self._n_records
+
+    def record(
+        self,
+        *,
+        slow_names: Sequence[str],
+        slow_params,
+        problem: FastProblem | None,
+        result: MarginalResult | None,
+        elapsed_seconds: float,
+        error: BaseException | None = None,
+    ) -> None:
+        """Write a successful result or a failed evaluation to the JSONL file."""
+
+        slow = np.asarray(slow_params, dtype=float)
+        if slow.shape != (len(slow_names),):
+            raise ValueError("slow_params shape must match slow_names")
+
+        record: dict[str, Any] = {
+            "status": "error" if error is not None else "success",
+            "elapsed_seconds": float(elapsed_seconds),
+        }
+        record.update(
+            {str(name): float(value) for name, value in zip(slow_names, slow)}
+        )
+
+        if result is not None:
+            record.update(
+                {
+                    "method": result.method,
+                    "logz": float(result.logz),
+                    "logz_err": (
+                        None
+                        if result.logz_err is None
+                        else float(result.logz_err)
+                    ),
+                }
+            )
+            reserved = set(record)
+            for key, value in result.diagnostics.items():
+                output_key = key if key not in reserved else f"diagnostic_{key}"
+                record[output_key] = _json_compatible(value)
+
+            if problem is not None and result.mode is not None:
+                mode = np.asarray(result.mode, dtype=float)
+                if mode.shape == (len(problem.names),):
+                    record.update(
+                        {
+                            f"fast_mode_{name}": float(value)
+                            for name, value in zip(problem.names, mode)
+                        }
+                    )
+
+        if error is not None:
+            record.update(
+                {
+                    "error_type": type(error).__name__,
+                    "error_message": str(error),
+                }
+            )
+            if isinstance(error, IntegrationFailure):
+                record["integration_failure_reason"] = error.reason
+                for key, value in error.diagnostics.items():
+                    output_key = (
+                        key if key not in record else f"failure_{key}"
+                    )
+                    record[output_key] = _json_compatible(value)
+
+        with self._lock:
+            record = {"evaluation": self._n_records, **record}
+            line = json.dumps(_json_compatible(record), allow_nan=True)
+            with self.path.open("a", encoding="utf-8") as stream:
+                stream.write(line + "\n")
+                stream.flush()
+            self._n_records += 1
 
 
 @dataclass
@@ -41,11 +167,18 @@ class GaussianCovModel:
         self.fast_names = tuple(self.fast_names)
         if self.mean.shape != (len(self.param_names),):
             raise ValueError("mean shape must match param_names")
-        if self.covariance.shape != (len(self.param_names), len(self.param_names)):
+        if self.covariance.shape != (
+            len(self.param_names),
+            len(self.param_names),
+        ):
             raise ValueError("covariance shape must match param_names")
 
-        self.slow_idx = tuple(self.param_names.index(p) for p in self.slow_names)
-        self.fast_idx = tuple(self.param_names.index(p) for p in self.fast_names)
+        self.slow_idx = tuple(
+            self.param_names.index(p) for p in self.slow_names
+        )
+        self.fast_idx = tuple(
+            self.param_names.index(p) for p in self.fast_names
+        )
         slow_idx = jnp.array(self.slow_idx)
         fast_idx = jnp.array(self.fast_idx)
         self.precision = jnp.linalg.inv(self.covariance)
@@ -64,7 +197,9 @@ class GaussianCovModel:
             if self.normalised
             else 0.0
         )
-        self.labels = dict(self.labels or {name: name for name in self.param_names})
+        self.labels = dict(
+            self.labels or {name: name for name in self.param_names}
+        )
 
         if self.bounds is None:
             sigma = jnp.sqrt(jnp.diag(self.covariance))
@@ -103,8 +238,12 @@ class GaussianCovModel:
 
     def assemble(self, slow_params, fast_params):
         theta = jnp.empty(len(self.param_names), dtype=float)
-        theta = theta.at[jnp.array(self.slow_idx)].set(jnp.asarray(slow_params, dtype=float))
-        theta = theta.at[jnp.array(self.fast_idx)].set(jnp.asarray(fast_params, dtype=float))
+        theta = theta.at[jnp.array(self.slow_idx)].set(
+            jnp.asarray(slow_params, dtype=float)
+        )
+        theta = theta.at[jnp.array(self.fast_idx)].set(
+            jnp.asarray(fast_params, dtype=float)
+        )
         return theta
 
     def logpost_full(self, theta) -> float:
@@ -157,7 +296,11 @@ class GaussianCovModel:
         sign, logdet = jnp.linalg.slogdet(cov)
         if bool(sign <= 0):
             raise ValueError("conditional covariance must be positive definite")
-        return float(log_peak + 0.5 * len(self.fast_names) * jnp.log(2.0 * jnp.pi) + 0.5 * logdet)
+        return float(
+            log_peak
+            + 0.5 * len(self.fast_names) * jnp.log(2.0 * jnp.pi)
+            + 0.5 * logdet
+        )
 
     def logpost_joint_ordered(self, theta) -> float:
         theta = jnp.asarray(theta, dtype=float)
@@ -167,12 +310,18 @@ class GaussianCovModel:
     def freeze(self, slow_params) -> FastProblem:
         slow_params = jnp.asarray(slow_params, dtype=float)
         ds = slow_params - self.mu_s
-        gaussian_mean, gaussian_cov, gaussian_log_peak = self.conditional_fast(slow_params)
+        gaussian_mean, gaussian_cov, gaussian_log_peak = self.conditional_fast(
+            slow_params
+        )
         joint_lognorm = float(self.joint_lognorm)
 
         def log_density(fast_params):
             df = jnp.asarray(fast_params) - self.mu_f
-            quad = ds @ self.P_ss @ ds + 2.0 * ds @ self.P_sf @ df + df @ self.P_ff @ df
+            quad = (
+                ds @ self.P_ss @ ds
+                + 2.0 * ds @ self.P_sf @ df
+                + df @ self.P_ff @ df
+            )
             return joint_lognorm - 0.5 * quad
 
         return FastProblem(
@@ -185,7 +334,9 @@ class GaussianCovModel:
                 "gaussian_mean": gaussian_mean,
                 "gaussian_covariance": gaussian_cov,
                 "gaussian_log_peak": gaussian_log_peak,
-                "analytic_logz": lambda: self.analytic_marginal_logl(slow_params),
+                "analytic_logz": lambda: self.analytic_marginal_logl(
+                    slow_params
+                ),
             },
         )
 
@@ -197,18 +348,42 @@ class MarginalizedLogLikelihood:
     model: FastSlowModel
     integrator: FastIntegrator
     keep_state: bool = True
+    diagnostic_recorder: IntegratorDiagnosticRecorder | None = None
 
     def __post_init__(self) -> None:
         self.state: IntegratorState | None = None
         self.last_result: MarginalResult | None = None
 
     def evaluate(self, slow_params) -> MarginalResult:
-        problem = self.model.freeze(jnp.asarray(slow_params, dtype=float))
-        state = self.state if self.keep_state else None
-        result = self.integrator.integrate(problem, state=state)
+        slow_params = jnp.asarray(slow_params, dtype=float)
+        problem: FastProblem | None = None
+        start = time.perf_counter()
+        try:
+            problem = self.model.freeze(slow_params)
+            state = self.state if self.keep_state else None
+            result = self.integrator.integrate(problem, state=state)
+        except Exception as error:
+            if self.diagnostic_recorder is not None:
+                self.diagnostic_recorder.record(
+                    slow_names=self.model.slow_names,
+                    slow_params=slow_params,
+                    problem=problem,
+                    result=None,
+                    elapsed_seconds=time.perf_counter() - start,
+                    error=error,
+                )
+            raise
         if self.keep_state:
             self.state = result.state
         self.last_result = result
+        if self.diagnostic_recorder is not None:
+            self.diagnostic_recorder.record(
+                slow_names=self.model.slow_names,
+                slow_params=slow_params,
+                problem=problem,
+                result=result,
+                elapsed_seconds=time.perf_counter() - start,
+            )
         return result
 
     def __call__(self, slow_params) -> float:
@@ -264,7 +439,9 @@ def load_gaussian_from_chain(
     samples = loadMCSamples(chain_root, settings={"ignore_rows": ignore_rows})
     mean = jnp.array([samples.mean(name) for name in names], dtype=float)
     covariance = samples.cov(names)
-    labels = {name: samples.getParamNames().parWithName(name).label for name in names}
+    labels = {
+        name: samples.getParamNames().parWithName(name).label for name in names
+    }
     return GaussianCovModel(
         mean=mean,
         covariance=covariance,
@@ -293,7 +470,9 @@ def load_gaussian_from_covmat(
     with open(covmat_file, encoding="utf-8") as handle:
         header = handle.readline().strip()
     if not header.startswith("#"):
-        raise ValueError(f"covariance file has no parameter header: {covmat_file}")
+        raise ValueError(
+            f"covariance file has no parameter header: {covmat_file}"
+        )
 
     source_names = header[1:].split()
     covariance = np.atleast_2d(np.loadtxt(covmat_file))
@@ -303,7 +482,9 @@ def load_gaussian_from_covmat(
     rename = dict(rename or {})
     target_names = [rename.get(name, name) for name in source_names]
     if len(set(target_names)) != len(target_names):
-        raise ValueError("renaming produces duplicate covariance parameter names")
+        raise ValueError(
+            "renaming produces duplicate covariance parameter names"
+        )
 
     names = list(slow_names) + list(fast_names)
     missing = set(names) - set(target_names)
@@ -319,13 +500,18 @@ def load_gaussian_from_covmat(
     )
     chain_names = samples.getParamNames().list()
     source_for_target = {
-        target_names[index]: source_names[index] for index in range(len(source_names))
+        target_names[index]: source_names[index]
+        for index in range(len(source_names))
     }
     missing = {
-        source_for_target[name] for name in names if source_for_target[name] not in chain_names
+        source_for_target[name]
+        for name in names
+        if source_for_target[name] not in chain_names
     }
     if missing:
-        raise KeyError(f"parameters missing from reference chain: {sorted(missing)}")
+        raise KeyError(
+            f"parameters missing from reference chain: {sorted(missing)}"
+        )
     mean = np.asarray(
         [samples.mean(source_for_target[name]) for name in names],
         dtype=float,

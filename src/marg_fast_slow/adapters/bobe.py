@@ -11,7 +11,9 @@ def _require_bobe():
     try:
         from BOBE import Likelihood
     except ImportError as exc:
-        raise ImportError("Install the optional BOBE integration with `pip install .[bobe]`.") from exc
+        raise ImportError(
+            "Install the optional BOBE integration with `pip install .[bobe]`."
+        ) from exc
     return Likelihood
 
 
@@ -25,14 +27,24 @@ def build_bobe_marginal_likelihood(
     name: str = "marginalized",
     minus_inf: float = -1e100,
     keep_state: bool = True,
+    diagnostic_recorder=None,
 ):
     """Return a BOBE ``Likelihood`` wrapping a marginalised fast/slow model."""
 
     Likelihood = _require_bobe()
-    marginal = MarginalizedLogLikelihood(model, integrator, keep_state=keep_state)
+    marginal = MarginalizedLogLikelihood(
+        model,
+        integrator,
+        keep_state=keep_state,
+        diagnostic_recorder=diagnostic_recorder,
+    )
     names = list(param_list or getattr(model, "slow_names"))
     labels = list(param_labels or getattr(model, "slow_labels", names))
-    bounds = np.asarray(param_bounds if param_bounds is not None else getattr(model, "slow_bounds"))
+    bounds = np.asarray(
+        param_bounds
+        if param_bounds is not None
+        else getattr(model, "slow_bounds")
+    )
     if bounds.shape == (len(names), 2):
         bounds = bounds.T
     return Likelihood(

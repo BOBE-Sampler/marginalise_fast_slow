@@ -6,14 +6,19 @@ import os
 
 import numpy as np
 
-from marg_fast_slow import LaplaceISIntegrator
+from marg_fast_slow import (
+    BoundedLaplaceISIntegrator,
+    BoundedLaplaceIntegrator,
+    LaplaceISIntegrator,
+)
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # Select the cosmological model with the MARG_MODEL environment variable.
-# "lcdm" (default), "omegak", "nnu_mnu", or "nrun_nrunrun". Only the
-# model-specific settings below change with it (YAML, reference chain, run name).
+# "lcdm" (default), "omegak", "nnu_mnu", "nnu_nrun", "nnu_yhe", or
+# "nrun_nrunrun". Only the model-specific settings below change with it (YAML,
+# reference chain, run name).
 # The slow/fast split, harvested metadata, and integrator stay model-agnostic.
 # The clik files load through the Planck likelihoods in the selected YAML, so no
 # clik paths are resolved here.
@@ -40,6 +45,20 @@ _MODELS = {
         "label": "Planck PLA TTTEEE+lowT+lowE nnu+mnu reference",
         "tag": "nnu_mnu",
     },
+    "nnu_nrun": {
+        "yaml": "Clipy_Planck_nnu_nrun.yaml",
+        "chain_dir": "base_nnu_nrun",
+        "chain_root": "base_nnu_nrun_plikHM_TTTEEE_lowl_lowE",
+        "label": "Planck PLA TTTEEE+lowT+lowE nnu+nrun reference",
+        "tag": "nnu_nrun",
+    },
+    "nnu_yhe": {
+        "yaml": "Clipy_Planck_nnu_yhe.yaml",
+        "chain_dir": "base_nnu_yhe",
+        "chain_root": "base_nnu_yhe_plikHM_TTTEEE_lowl_lowE",
+        "label": "Planck PLA TTTEEE+lowT+lowE nnu+yhe reference",
+        "tag": "nnu_yhe",
+    },
     "nrun_nrunrun": {
         "yaml": "Clipy_Planck_nrun_nrunrun.yaml",
         "chain_dir": "base_nrun_nrunrun",
@@ -64,8 +83,8 @@ REFERENCE_IGNORE_ROWS = 0.3
 # LCDM base covmat and chain for every model, not the selected model's chain.
 # build_model builds it over PRECONDITIONER_SLOW + FAST (the LCDM slow names),
 # because the LCDM covmat has none of the extra slow params; optimizer_coordinates
-# then ignores the extra slow params. This also covers omegak and nrun_nrunrun;
-# the latter has no covmat of its own.
+# then ignores the extra slow params. This gives every extended model the same
+# nuisance-space initialization regardless of its additional cosmology.
 # Future option (deferred, needs testing): build the preconditioner over the FAST
 # block only (marginal nuisance start). It then needs no slow parameters at all,
 # so every model shares one path. Test first that it does not slow the optimizer.
@@ -77,8 +96,8 @@ PRECONDITIONER_COVMAT = os.path.join(
     _LCDM_DIRECTORY, "dist", "base_plikHM_TTTEEE_lowl_lowE.covmat"
 )
 # The slow names present in the LCDM covmat. build_model builds the preconditioner
-# over these plus FAST, so extended slow params (omk, nnu/mnu, nrun/nrunrun) are
-# left out and handled by optimizer_coordinates.
+# over these plus FAST, so extended slow params (omk, nnu/mnu, nnu/nrun,
+# nnu/YHe, nrun/nrunrun) are left out and handled by optimizer_coordinates.
 PRECONDITIONER_SLOW = ("ombh2", "omch2", "theta_MC_100", "tau", "ns", "logA")
 
 YAML = os.path.join(HERE, _MODEL["yaml"])
@@ -205,16 +224,76 @@ PARAMETER_LABELS.update(dict(zip(FAST, FAST_LABELS, strict=True)))
 FAST_BATCH_SIZE = 256
 GRADIENT_STEP_FRACTION = 0.02
 HESSIAN_STEP_FRACTION = 0.10
-INTEGRATOR = LaplaceISIntegrator(
-    n_draws=8192,
-    covariance_scale=1.3**2,
-    seed=42,
-    use_common_randoms=True,
+
+# Shared MAP/Hessian fit settings used by every integrator variant below.
+_FIT_KWARGS = dict(
     maxiter=2_000,
     hessian_floor=1.0e-4,
+    hessian_relative_floor=1.0e-4,
     ftol=1.0e-12,
     gtol=1.0e-7,
     coordinate_scale=True,
+)
+# Number of cheap Gaussian draws for the box-probability correction used by the
+# boundary-aware integrators (no true-target evaluations are involved).
+BOX_PROBABILITY_DRAWS = 131_072
+
+
+def _build_integrator(kind: str, *, seed: int, use_common_randoms: bool):
+    """Construct the fast-space integrator selected by ``MARG_INTEGRATOR``.
+
+    ``laplace_is`` (default) keeps the current importance-sampling method.
+    ``bounded_laplace`` is the boundary-aware Laplace method (a cheap Gaussian
+    box-probability correction plus the constrained-gradient shift, no extra
+    true-target evaluations), and ``bounded_laplace_is`` adds a small residual
+    importance-sampling correction on top of it.
+    """
+
+    if kind == "laplace_is":
+        return LaplaceISIntegrator(
+            n_draws=4096,
+            proposal_method="bounded_quadratic",
+            proposal_std_scale=1.3,
+            seed=seed,
+            use_common_randoms=use_common_randoms,
+            **_FIT_KWARGS,
+        )
+    if kind == "bounded_laplace":
+        return BoundedLaplaceIntegrator(
+            box_probability_draws=BOX_PROBABILITY_DRAWS,
+            seed=seed,
+            use_common_randoms=use_common_randoms,
+            **_FIT_KWARGS,
+        )
+    if kind == "bounded_laplace_is":
+        # Bounded Laplace plus a residual importance-sampling correction for
+        # non-Gaussian fast conditionals. On the real clipy conditional the
+        # truncated-proposal ESS is only a few percent and the MAP often sits on
+        # the boundary (box probability ~1e-3), so the residual budget is raised:
+        # more draws lower the residual Monte-Carlo noise, and a larger candidate
+        # multiplier lets the rejection sampler fill those draws at tight-box
+        # points (fill ratio = multiplier * box_probability) instead of falling
+        # back to the plain bounded-Laplace value.
+        return BoundedLaplaceISIntegrator(
+            box_probability_draws=BOX_PROBABILITY_DRAWS,
+            n_residual_draws=2_048,
+            max_candidate_multiplier=2_000.0,
+            seed=seed,
+            residual_seed=seed,
+            use_common_randoms=use_common_randoms,
+            **_FIT_KWARGS,
+        )
+    raise ValueError(
+        "MARG_INTEGRATOR must be one of 'laplace_is', 'bounded_laplace', or "
+        f"'bounded_laplace_is'; got {kind!r}"
+    )
+
+
+# Select the fast-space integrator with the MARG_INTEGRATOR environment
+# variable (default: laplace_is).
+INTEGRATOR_KIND = os.environ.get("MARG_INTEGRATOR", "laplace_is")
+INTEGRATOR = _build_integrator(
+    INTEGRATOR_KIND, seed=42, use_common_randoms=True
 )
 
 # The run name carries the model tag, so each model writes to a separate file.
@@ -222,19 +301,39 @@ NAME = f"clipy_plik_ttteee_lowl_{_MODEL['tag']}_{INTEGRATOR.method}"
 RESULTS_DIR = os.path.join(HERE, "results")
 
 RUN_FAST_RESAMPLING = False
-RESAMPLING_INTEGRATOR = LaplaceISIntegrator(
-    n_draws=2048,
-    covariance_scale=1.3**2,
+# Recovery uses the bounded-Laplace importance sampler: it draws from the
+# non-inflated bounded-quadratic proposal (scale 1.0), which keeps more mass
+# inside the box at near-boundary MAPs than the old inflated laplace_is proposal,
+# and its residual weights (logp_true - log_quadratic) are exactly the importance
+# weights recovery needs. The nnu_mnu conditionals often place the MAP on a tight
+# boundary (box probability ~1e-3); the fill ratio is
+# max_candidate_multiplier * box_probability, so 2000 admits points down to
+# ~5e-4. Any point that still cannot be filled is skipped with zero weight by the
+# fault-tolerant resampler rather than aborting the whole recovery.
+RESAMPLING_INTEGRATOR = BoundedLaplaceISIntegrator(
+    # Fast draws retained per slow point. This sets the recovered-chain size
+    # (N_RESAMPLED_SLOW * n_residual_draws rows); 512 keeps the joint chain near
+    # ~60 MB instead of ~230 MB. Filling is unaffected (it depends on
+    # max_candidate_multiplier * box_probability, not the draw count); only the
+    # per-point ESS scales with this number.
+    n_residual_draws=512,
+    max_candidate_multiplier=2_000.0,
+    box_probability_draws=BOX_PROBABILITY_DRAWS,
     seed=123,
+    residual_seed=123,
     use_common_randoms=False,
     maxiter=2_000,
     hessian_floor=1.0e-4,
+    hessian_relative_floor=1.0e-4,
     ftol=1.0e-12,
     gtol=1.0e-7,
     coordinate_scale=True,
 )
 N_RESAMPLED_SLOW = 256
-MIN_CONDITIONAL_ESS = 1.0
+# Hard degeneracy floor on the conditional ESS. Scaled with n_residual_draws so
+# the effective ESS/N gate matches the previous 1.0-at-2048 setting: reducing the
+# draw count 4x would otherwise newly trip this floor at points that were fine.
+MIN_CONDITIONAL_ESS = 0.25
 WARN_CONDITIONAL_ESS_FRACTION = 0.01
 LOW_ESS_ACTION = "warn"
 RESAMPLING_SEED = 123
