@@ -251,7 +251,6 @@ def kkt_diagnostics(
         ),
         "scaled_gradient_norm": norm(scaled_gradient),
         "free_gradient_norm": norm(scaled_gradient[free]),
-        "projected_gradient_norm": norm(violation),
         "kkt_norm": norm(violation),
         "max_kkt_violation": (
             float(np.max(violation))

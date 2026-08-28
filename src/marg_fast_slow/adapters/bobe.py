@@ -55,7 +55,7 @@ def build_bobe_marginal_likelihood(
     if bounds.shape == (len(names), 2):
         bounds = bounds.T
     return Likelihood(
-        loglikelihood=lambda x: marginal(x),
+        loglikelihood=marginal,
         param_list=names,
         param_labels=labels,
         param_bounds=bounds,
@@ -77,7 +77,7 @@ def build_bobe_gaussian_joint_likelihood(
     if bounds.shape == (len(model.joint_names), 2):
         bounds = bounds.T
     return Likelihood(
-        loglikelihood=lambda theta: model.logpost_joint_ordered(theta),
+        loglikelihood=model.logpost_joint_ordered,
         param_list=list(model.joint_names),
         param_labels=list(model.joint_labels),
         param_bounds=bounds,

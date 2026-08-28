@@ -235,8 +235,6 @@ class _BoundedLaplaceCore:
     box: object
     box_key: object
     metadata: dict
-    symmetry_mismatch: float
-    raw_hessian_indefinite: bool
     shifted_outside: bool
     seconds_fit: float
     seconds_box: float
@@ -280,9 +278,7 @@ class BoundedLaplaceIntegrator(LaplaceIntegrator):
     probability is computed in the same coordinates, so no Jacobian is needed.
 
     The regularised precision is used consistently for the mean shift, the
-    determinant, and the box-probability sampling.  When the raw Hessian was
-    indefinite this is a local approximation, not the exact integral of the raw
-    Taylor expansion; the ``raw_hessian_indefinite`` diagnostic records that.
+    determinant, and the box-probability sampling.
 
     ``logz_err`` reports only the Monte Carlo error of the box probability, not
     the approximation error between the true conditional and the local
@@ -357,9 +353,6 @@ class BoundedLaplaceIntegrator(LaplaceIntegrator):
         # exact inverse is ``fit.covariance``.  Use this single matrix for the
         # mean shift, the determinant, and the box-probability sampling.
         raw_precision = jnp.asarray(fit.precision)
-        symmetry_mismatch = float(
-            jnp.max(jnp.abs(raw_precision - raw_precision.T))
-        )
         H = 0.5 * (raw_precision + raw_precision.T)
 
         chol_h = jnp.linalg.cholesky(H)
@@ -427,12 +420,6 @@ class BoundedLaplaceIntegrator(LaplaceIntegrator):
             + box.log_probability
         )
 
-        raw_min_eig = fit.diagnostics.get("hessian_raw_min_eigenvalue")
-        raw_hessian_indefinite = bool(
-            raw_min_eig is not None
-            and np.isfinite(raw_min_eig)
-            and raw_min_eig <= 0.0
-        )
         shifted_outside = bool(
             not jnp.all(in_bounds(shifted_mean, problem.bounds))
         )
@@ -449,8 +436,6 @@ class BoundedLaplaceIntegrator(LaplaceIntegrator):
             box=box,
             box_key=box_key,
             metadata=metadata,
-            symmetry_mismatch=symmetry_mismatch,
-            raw_hessian_indefinite=raw_hessian_indefinite,
             shifted_outside=shifted_outside,
             seconds_fit=t_fit - t0,
             seconds_box=t_box - t_fit,
@@ -467,15 +452,11 @@ class BoundedLaplaceIntegrator(LaplaceIntegrator):
                 "log_box_probability": core.box.log_probability,
                 "box_probability": core.box.probability,
                 "log_box_probability_error": core.box.log_probability_error,
-                "box_probability_method": core.box.method,
                 "box_probability_draws": core.box.n_draws,
                 "box_probability_inside": core.box.n_inside,
                 "box_probability_diagnostics": dict(core.box.diagnostics),
                 "precision_logdet": core.logdet_precision,
-                "precision_symmetry_mismatch": core.symmetry_mismatch,
                 "shifted_mean_outside_box": core.shifted_outside,
-                "raw_hessian_indefinite": core.raw_hessian_indefinite,
-                "fallback_used": False,
                 "optimization_and_derivatives_seconds": core.seconds_fit,
                 "box_probability_seconds": core.seconds_box,
             }
@@ -497,12 +478,6 @@ class BoundedLaplaceIntegrator(LaplaceIntegrator):
             metadata=core.metadata,
         )
         diagnostics = self._core_diagnostics(core)
-        diagnostics.update(
-            {
-                "error_type": "box_probability_monte_carlo_only",
-                "approximation_error_estimated": False,
-            }
-        )
         return MarginalResult(
             logz=core.logz_bounded,
             logz_err=core.box.log_probability_error,
@@ -713,15 +688,6 @@ class BoundedLaplaceISIntegrator(BoundedLaplaceIntegrator):
                     self.n_residual_draws if applied else 0
                 ),
                 "residual_seconds": t_res1 - t_res0,
-                "error_type": (
-                    "box_and_residual_monte_carlo"
-                    if applied
-                    else "box_probability_monte_carlo_only"
-                ),
-                # With the residual correction applied, logz_err now includes an
-                # estimate of the model-approximation error (via the true-target
-                # weights), unlike the box-only methods.
-                "approximation_error_estimated": bool(applied),
             }
         )
         return MarginalResult(

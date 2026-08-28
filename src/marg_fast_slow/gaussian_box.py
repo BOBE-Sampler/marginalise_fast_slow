@@ -45,7 +45,6 @@ class GaussianBoxProbability:
     probability: float
     n_draws: int
     n_inside: int
-    method: str
     success: bool = True
     diagnostics: dict[str, Any] = field(default_factory=dict)
 
@@ -263,7 +262,6 @@ def estimate_gaussian_box_probability(
             probability=0.0,
             n_draws=int(total_draws),
             n_inside=0,
-            method="monte_carlo",
             success=False,
             diagnostics=diagnostics,
         )
@@ -274,6 +272,5 @@ def estimate_gaussian_box_probability(
         probability=float(probability),
         n_draws=int(total_draws),
         n_inside=int(n_inside),
-        method="monte_carlo",
         diagnostics=diagnostics,
     )

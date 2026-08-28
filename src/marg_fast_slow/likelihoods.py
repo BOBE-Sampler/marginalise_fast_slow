@@ -130,10 +130,9 @@ class IntegratorDiagnosticRecorder:
 
         with self._lock:
             record = {"evaluation": self._n_records, **record}
-            line = json.dumps(_json_compatible(record), allow_nan=True)
+            line = json.dumps(_json_compatible(record))
             with self.path.open("a", encoding="utf-8") as stream:
                 stream.write(line + "\n")
-                stream.flush()
             self._n_records += 1
 
 
@@ -224,7 +223,7 @@ class GaussianCovModel:
 
     @property
     def joint_names(self) -> tuple[str, ...]:
-        return tuple(self.slow_names) + tuple(self.fast_names)
+        return self.slow_names + self.fast_names
 
     @property
     def joint_bounds(self):
@@ -232,7 +231,7 @@ class GaussianCovModel:
 
     @property
     def joint_labels(self) -> tuple[str, ...]:
-        return tuple(self.slow_labels) + tuple(self.fast_labels)
+        return self.slow_labels + self.fast_labels
 
     def assemble(self, slow_params, fast_params):
         theta = jnp.empty(len(self.param_names), dtype=float)
@@ -289,11 +288,8 @@ class GaussianCovModel:
         return mean, scale
 
     def analytic_marginal_logl(self, slow_params) -> float:
-        mean, cov, log_peak = self.conditional_fast(slow_params)
-        _ = mean
-        sign, logdet = jnp.linalg.slogdet(cov)
-        if bool(sign <= 0):
-            raise ValueError("conditional covariance must be positive definite")
+        _, cov, log_peak = self.conditional_fast(slow_params)
+        logdet = jnp.linalg.slogdet(cov)[1]
         return float(
             log_peak
             + 0.5 * len(self.fast_names) * jnp.log(2.0 * jnp.pi)
@@ -379,13 +375,12 @@ class MarginalizedLogLikelihood:
                     ),
                 }
             )
-            result = replace(result, diagnostics=diagnostics)
-            if self.logz_offset:
-                # Prior-normalise the marginal likelihood. Only logz is shifted;
-                # the fast-conditional samples/weights used by resampling are
-                # left untouched (a constant shift cancels in their normalised
-                # importance weights).
-                result = replace(result, logz=result.logz + self.logz_offset)
+            # The offset leaves conditional samples and weights unchanged.
+            result = replace(
+                result,
+                logz=result.logz + self.logz_offset,
+                diagnostics=diagnostics,
+            )
         except Exception as error:
             if self.diagnostic_recorder is not None:
                 self.diagnostic_recorder.record(

@@ -52,7 +52,7 @@ class ConditionalGaussian:
 
         scale = np.sqrt(np.clip(np.diag(covariance), 1.0e-300, None))
         correlation = covariance / np.outer(scale, scale)
-        correlation = _regularise_correlation(correlation)
+        correlation = _regularise_positive_definite(correlation)
         n_slow = len(slow_names)
         return cls(
             slow_names=slow_names,
@@ -81,7 +81,9 @@ class ConditionalGaussian:
             self.fast_correlation
             - self.fast_slow_correlation @ solved_cross
         )
-        standard_covariance = _regularise_covariance(standard_covariance)
+        standard_covariance = _regularise_positive_definite(
+            standard_covariance
+        )
         mean = self.fast_mean + self.fast_scale * standard_mean
         covariance = standard_covariance * np.outer(self.fast_scale, self.fast_scale)
         return mean, covariance
@@ -103,16 +105,9 @@ class BenchmarkResult:
     message: str
 
 
-def _regularise_correlation(correlation: np.ndarray) -> np.ndarray:
-    correlation = 0.5 * (correlation + correlation.T)
-    values, vectors = np.linalg.eigh(correlation)
-    floor = max(float(np.max(values)) * 1.0e-10, 1.0e-12)
-    return (vectors * np.maximum(values, floor)) @ vectors.T
-
-
-def _regularise_covariance(covariance: np.ndarray) -> np.ndarray:
-    covariance = 0.5 * (covariance + covariance.T)
-    values, vectors = np.linalg.eigh(covariance)
+def _regularise_positive_definite(matrix: np.ndarray) -> np.ndarray:
+    matrix = 0.5 * (matrix + matrix.T)
+    values, vectors = np.linalg.eigh(matrix)
     floor = max(float(np.max(values)) * 1.0e-10, 1.0e-12)
     return (vectors * np.maximum(values, floor)) @ vectors.T
 
