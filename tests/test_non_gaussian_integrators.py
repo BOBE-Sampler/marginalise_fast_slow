@@ -4,6 +4,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from scipy.integrate import quad
 
 from marg_fast_slow import (
     BoundedLaplaceISIntegrator,
@@ -19,7 +20,7 @@ from marg_fast_slow import (
 from marg_fast_slow.optimization import fit_laplace
 
 
-def gaussian_problem(mean, precision, bounds, *, reference=None):
+def gaussian_problem(mean, precision, bounds=None, *, reference=None):
     mean = jnp.asarray(mean)
     precision = jnp.asarray(precision)
 
@@ -30,7 +31,7 @@ def gaussian_problem(mean, precision, bounds, *, reference=None):
     return FastProblem(
         names=[f"f{i}" for i in range(len(mean))],
         log_density=log_density,
-        bounds=jnp.asarray(bounds),
+        bounds=None if bounds is None else jnp.asarray(bounds),
         reference=None if reference is None else jnp.asarray(reference),
     )
 
@@ -43,26 +44,6 @@ def gaussian_box_logz(precision, box_probability):
         - 0.5 * logdet_precision
         + math.log(box_probability)
     )
-
-
-def test_truncated_gaussian_grid_and_is_match_reference():
-    def log_density(x):
-        return -0.5 * x[0] ** 2
-
-    problem = FastProblem(
-        names=["x"],
-        log_density=log_density,
-        bounds=np.array([[0.0, 10.0]]),
-        reference=np.array([0.0]),
-    )
-    exact = np.log(0.5 * np.sqrt(2.0 * np.pi))
-    grid = GridIntegrator(n_nodes=257).integrate(problem)
-    laplace_is = LaplaceISIntegrator(n_draws=8192, seed=4).integrate(problem)
-
-    assert abs(grid.logz - exact) < 1e-5
-    assert abs(laplace_is.logz - exact) < 5e-2
-    assert laplace_is.diagnostics["proposal_method"] == "bounded_quadratic"
-    assert laplace_is.diagnostics["in_box_fraction"] == 1.0
 
 
 def test_bounded_laplace_matches_boundary_gaussian():
@@ -82,10 +63,8 @@ def test_bounded_laplace_matches_boundary_gaussian():
     bounded = BoundedLaplaceIntegrator(
         box_probability_draws=500_000
     ).integrate(problem)
-    ordinary = LaplaceIntegrator().integrate(problem)
 
     assert bounded.logz == pytest.approx(exact, abs=3.0e-2)
-    assert abs(ordinary.logz - exact) > 1.5
     assert bounded.diagnostics["shifted_mean_outside_box"] is True
 
 
@@ -110,6 +89,9 @@ def test_bounded_laplace_is_is_exact_for_gaussian_target():
     assert result.logz == pytest.approx(
         gaussian_box_logz(precision, box_probability), abs=1.5e-2
     )
+    np.testing.assert_allclose(result.log_weights, 0.0, atol=1.0e-10)
+    assert np.all(np.asarray(result.samples) >= lo)
+    assert np.all(np.asarray(result.samples) <= hi)
 
 
 def test_bounded_laplace_is_improves_non_gaussian_target():
@@ -160,39 +142,19 @@ def test_bounded_laplace_integrators_require_bounds(integrator):
         integrator.integrate(problem)
 
 
-def test_bounded_quadratic_has_constant_weights_for_boundary_gaussian():
-    problem = FastProblem(
-        names=["x"],
-        log_density=lambda x: -0.5 * (x[0] + 1.0) ** 2,
-        bounds=np.array([[0.0, 4.0]]),
-        reference=np.array([0.5]),
-    )
-    result = LaplaceISIntegrator(
-        n_draws=512,
-        seed=9,
-        proposal_method="bounded_quadratic",
-        box_probability_draws=65_536,
-        box_probability_replicates=4,
-        max_candidate_multiplier=20.0,
-        gtol=1.0e-12,
-    ).integrate(problem)
-    exact = np.log(
-        np.sqrt(2.0 * np.pi)
-        * 0.5
-        * (math.erf(5.0 / np.sqrt(2.0)) - math.erf(1.0 / np.sqrt(2.0)))
-    )
+@pytest.mark.parametrize(
+    "integrator", [LaplaceIntegrator(), LaplaceISIntegrator(n_draws=32)]
+)
+def test_unbounded_laplace_integrators_warn_and_optimize_with_bounds(
+    integrator,
+):
+    problem = gaussian_problem([2.0], [[1.0]], [[-1.0, 1.0]])
 
-    assert abs(result.logz - exact) < 2.0e-2
-    np.testing.assert_allclose(result.log_weights, 0.0, atol=1.0e-10)
-    assert result.diagnostics["ess"] == pytest.approx(512.0)
-    assert result.diagnostics["in_box_fraction"] == 1.0
-    assert result.diagnostics["shifted_mean_outside_box"] is True
-    assert result.diagnostics["box_probability"] == pytest.approx(
-        0.15865,
-        abs=5.0e-3,
-    )
-    assert np.all(np.asarray(result.samples) >= 0.0)
-    assert np.all(np.asarray(result.samples) <= 4.0)
+    with pytest.warns(RuntimeWarning, match="uses problem.bounds"):
+        result = integrator.integrate(problem)
+
+    np.testing.assert_allclose(result.mode, [1.0], atol=1.0e-8)
+    assert result.diagnostics["n_at_bound"] == 1
 
 
 @pytest.mark.parametrize(
@@ -203,15 +165,11 @@ def test_laplace_is_random_panel_state(use_common_randoms, reuses_panel):
     problem = FastProblem(
         names=["x"],
         log_density=lambda x: -0.5 * x[0] ** 2,
-        bounds=np.array([[-2.0, 2.0]]),
         reference=np.array([0.0]),
     )
     integrator = LaplaceISIntegrator(
         n_draws=128,
         seed=10,
-        proposal_method="bounded_quadratic",
-        box_probability_draws=4096,
-        box_probability_replicates=4,
         use_common_randoms=use_common_randoms,
     )
     first = integrator.integrate(problem)
@@ -220,17 +178,6 @@ def test_laplace_is_random_panel_state(use_common_randoms, reuses_panel):
 
     assert np.array_equal(first.samples, second.samples) is reuses_panel
     np.testing.assert_array_equal(first.samples, repeated.samples)
-
-
-def test_bounded_quadratic_configuration_validation():
-    with pytest.raises(ValueError, match="proposal_method"):
-        LaplaceISIntegrator(proposal_method="unknown")
-    with pytest.raises(ValueError, match="divisible"):
-        LaplaceISIntegrator(
-            proposal_method="bounded_quadratic",
-            box_probability_draws=10,
-            box_probability_replicates=4,
-        )
 
 
 def test_laplace_fit_exposes_consistent_physical_quadratic_geometry():
@@ -269,7 +216,10 @@ def test_boundary_mode_reports_sign_correct_kkt_diagnostics():
         reference=np.array([0.5]),
         coordinate_scale=np.array([2.0]),
     )
-    result = LaplaceIntegrator(gtol=1.0e-12).integrate(problem)
+    result = BoundedLaplaceIntegrator(
+        box_probability_draws=4096,
+        gtol=1.0e-12,
+    ).integrate(problem)
 
     np.testing.assert_allclose(result.mode, [0.0], atol=1.0e-10)
     assert result.diagnostics["gradient_norm"] == pytest.approx(1.0)
@@ -301,7 +251,6 @@ def test_laplace_is_raises_typed_failure_for_bad_target_density(
         names=["x"],
         log_density=lambda x: -0.5 * x[0] ** 2,
         batch_log_density=batch_log_density,
-        bounds=np.array([[-6.0, 6.0]]),
         reference=np.array([0.0]),
     )
 
@@ -320,7 +269,6 @@ def test_laplace_is_treats_negative_infinity_as_zero_weight():
         names=["x"],
         log_density=lambda x: -0.5 * x[0] ** 2,
         batch_log_density=batch_log_density,
-        bounds=np.array([[-6.0, 6.0]]),
         reference=np.array([0.0]),
     )
     result = LaplaceISIntegrator(n_draws=32, seed=3).integrate(problem)
@@ -335,7 +283,6 @@ def test_laplace_is_raises_when_all_target_weights_are_zero():
         names=["x"],
         log_density=lambda x: -0.5 * x[0] ** 2,
         batch_log_density=lambda points: jnp.full(len(points), -jnp.inf),
-        bounds=np.array([[-6.0, 6.0]]),
         reference=np.array([0.0]),
     )
 
@@ -350,7 +297,6 @@ def test_laplace_is_raises_for_nonfinite_proposal_density(monkeypatch):
     problem = FastProblem(
         names=["x"],
         log_density=lambda x: -0.5 * x[0] ** 2,
-        bounds=np.array([[-6.0, 6.0]]),
         reference=np.array([0.0]),
     )
     monkeypatch.setattr(
@@ -360,15 +306,11 @@ def test_laplace_is_raises_for_nonfinite_proposal_density(monkeypatch):
     )
 
     with pytest.raises(IntegrationFailure) as caught:
-        LaplaceISIntegrator(
-            n_draws=32,
-            seed=3,
-            proposal_method="unbounded",
-        ).integrate(problem)
+        LaplaceISIntegrator(n_draws=32, seed=3).integrate(problem)
     assert caught.value.reason == "nonfinite_proposal_density"
 
 
-def test_laplace_is_uses_power_of_two_target_batch_shape():
+def test_laplace_is_evaluates_the_full_proposal_batch():
     batch_shapes = []
 
     def batch_log_density(points):
@@ -379,18 +321,11 @@ def test_laplace_is_uses_power_of_two_target_batch_shape():
         names=["x"],
         log_density=lambda x: -0.5 * x[0] ** 2,
         batch_log_density=batch_log_density,
-        bounds=np.array([[-10.0, 10.0]]),
         reference=np.array([0.0]),
     )
-    result = LaplaceISIntegrator(
-        n_draws=1000,
-        seed=3,
-        proposal_method="unbounded",
-    ).integrate(problem)
+    LaplaceISIntegrator(n_draws=1000, seed=3).integrate(problem)
 
-    assert batch_shapes == [(1024, 1)]
-    assert result.diagnostics["target_batch_size"] == 1024
-    assert result.diagnostics["target_batch_padded"] == 24
+    assert batch_shapes == [(1000, 1)]
 
 
 def test_laplace_is_rejects_nonpositive_proposal_scale():
@@ -399,17 +334,17 @@ def test_laplace_is_rejects_nonpositive_proposal_scale():
 
 
 def test_laplace_is_improves_skewed_one_dimensional_integral():
-    def log_density(x):
-        y = x[0]
+    def scalar_log_density(y):
         return -0.5 * y**2 + 0.22 * y**3 - 0.045 * y**4
 
     problem = FastProblem(
         names=["x"],
-        log_density=lambda x: log_density(jnp.asarray(x)),
-        bounds=np.array([[-4.0, 4.0]]),
+        log_density=lambda x: scalar_log_density(x[0]),
         reference=np.array([0.0]),
     )
-    reference = GridIntegrator(n_nodes=801).integrate(problem).logz
+    reference = math.log(
+        quad(lambda y: math.exp(scalar_log_density(y)), -np.inf, np.inf)[0]
+    )
     laplace = LaplaceIntegrator().integrate(problem).logz
     laplace_is = (
         LaplaceISIntegrator(n_draws=16384, seed=7).integrate(problem).logz
@@ -429,17 +364,17 @@ def test_laplace_uses_fused_gradient_and_curvature_scaling():
     problem = FastProblem(
         names=["amplitude", "calibration"],
         log_density=log_density,
-        bounds=np.array([[-100.0, 100.0], [-0.1, 0.1]]),
         reference=np.array([0.0, 0.0]),
         value_and_gradient=jax.value_and_grad(log_density),
     )
-    result = LaplaceIntegrator(ftol=1e-13, gtol=1e-10).integrate(problem)
+    result = LaplaceIntegrator(gtol=1e-10).integrate(problem)
 
     np.testing.assert_allclose(result.mode, mean, atol=1e-8)
     assert result.diagnostics["optimizer_used_gradient"] is True
     assert result.diagnostics["coordinate_scale_min"] < 0.01
     assert result.diagnostics["coordinate_scale_max"] > 1.0
-    assert result.diagnostics["n_at_bound"] == 0
+    assert "n_at_bound" not in result.diagnostics
+    assert "optimizer_maxcor" not in result.diagnostics
 
 
 def test_laplace_uses_explicit_problem_coordinate_scale():
@@ -456,7 +391,7 @@ def test_laplace_uses_explicit_problem_coordinate_scale():
         reference=jnp.zeros(2),
         coordinate_scale=scale,
     )
-    result = LaplaceIntegrator(ftol=1e-13, gtol=1e-10).integrate(problem)
+    result = LaplaceIntegrator(gtol=1e-10).integrate(problem)
 
     np.testing.assert_allclose(result.mode, mean, atol=1e-7)
     np.testing.assert_allclose(result.covariance, jnp.diag(scale**2), rtol=1e-5)

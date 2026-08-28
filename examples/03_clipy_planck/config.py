@@ -9,7 +9,6 @@ import numpy as np
 from marg_fast_slow import (
     BoundedLaplaceISIntegrator,
     BoundedLaplaceIntegrator,
-    LaplaceISIntegrator,
 )
 
 
@@ -258,22 +257,12 @@ BOX_PROBABILITY_DRAWS = 131_072
 def _build_integrator(kind: str, *, seed: int, use_common_randoms: bool):
     """Construct the fast-space integrator selected by ``MARG_INTEGRATOR``.
 
-    ``laplace_is`` (default) keeps the current importance-sampling method.
     ``bounded_laplace`` is the boundary-aware Laplace method (a cheap Gaussian
     box-probability correction plus the constrained-gradient shift, no extra
     true-target evaluations), and ``bounded_laplace_is`` adds a small residual
     importance-sampling correction on top of it.
     """
 
-    if kind == "laplace_is":
-        return LaplaceISIntegrator(
-            n_draws=4096,
-            proposal_method="bounded_quadratic",
-            proposal_std_scale=1.3,
-            seed=seed,
-            use_common_randoms=use_common_randoms,
-            **_FIT_KWARGS,
-        )
     if kind == "bounded_laplace":
         return BoundedLaplaceIntegrator(
             box_probability_draws=BOX_PROBABILITY_DRAWS,
@@ -297,13 +286,13 @@ def _build_integrator(kind: str, *, seed: int, use_common_randoms: bool):
             **_FIT_KWARGS,
         )
     raise ValueError(
-        "MARG_INTEGRATOR must be one of 'laplace_is', 'bounded_laplace', or "
+        "MARG_INTEGRATOR must be 'bounded_laplace' or "
         f"'bounded_laplace_is'; got {kind!r}"
     )
 
 
 # Select the fast-space integrator with the MARG_INTEGRATOR environment
-# variable (default: laplace_is).
+# variable (default: bounded_laplace_is).
 INTEGRATOR_KIND = os.environ.get("MARG_INTEGRATOR", "bounded_laplace_is")
 INTEGRATOR = _build_integrator(
     INTEGRATOR_KIND, seed=42, use_common_randoms=True

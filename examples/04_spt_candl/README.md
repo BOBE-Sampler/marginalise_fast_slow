@@ -117,7 +117,6 @@ boundary-aware residual importance sampler:
 ```bash
 MARG_INTEGRATOR=bounded_laplace_is python run_marg.py
 MARG_INTEGRATOR=bounded_laplace python run_marg.py
-MARG_INTEGRATOR=laplace_is python run_marg.py
 ```
 
 Each model/integrator pair gets a distinct name in the shared `results/`

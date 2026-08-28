@@ -112,7 +112,6 @@ def resample_joint_posterior(
     conditional_ess_fraction = []
     max_normalized_weight = []
     low_ess = []
-    in_box_fraction = []
     n_conditional_candidates = []
     failed_source_rows = []
     failed_reasons = []
@@ -197,7 +196,6 @@ def resample_joint_posterior(
         conditional_ess_fraction.append(ess_fraction)
         max_normalized_weight.append(max_weight)
         low_ess.append(is_low_ess)
-        in_box_fraction.append(result.diagnostics.get("in_box_fraction", jnp.nan))
         n_conditional_candidates.append(len(candidates))
 
     n_failed = len(failed_source_rows)
@@ -243,7 +241,6 @@ def resample_joint_posterior(
         "low_ess": jnp.asarray(low_ess_mask, dtype=bool),
         "low_ess_source_indices": jnp.asarray(succeeded_rows[low_ess_mask], dtype=int),
         "n_low_ess": int(np.sum(low_ess_mask)),
-        "in_box_fraction": jnp.asarray(in_box_fraction, dtype=float),
     }
     return ResamplingResult(
         slow_samples=jnp.concatenate(recovered_slow),

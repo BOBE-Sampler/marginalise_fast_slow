@@ -77,14 +77,7 @@ def main(*, skip_integral: bool = False, run_nautilus: bool = False) -> None:
         f"{result.diagnostics['hessian_regularized_min_eigenvalue']:.3e}"
     )
     diagnostics = result.diagnostics
-    if "ess_fraction" in diagnostics:
-        print(f"importance ESS/N: {diagnostics['ess_fraction']:.4f}")
-        if "in_box_fraction" in diagnostics:
-            print(
-                f"importance in-box fraction: "
-                f"{diagnostics['in_box_fraction']:.4f}"
-            )
-    elif "residual_ess" in diagnostics:
+    if "residual_ess" in diagnostics:
         applied = bool(diagnostics["residual_correction_applied"])
         if applied:
             ess_fraction = (

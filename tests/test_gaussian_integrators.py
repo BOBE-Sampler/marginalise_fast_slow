@@ -1,9 +1,11 @@
 import json
+from dataclasses import replace
 
 import numpy as np
 
 from marg_fast_slow import (
     AnalyticGaussianIntegrator,
+    BoundedLaplaceISIntegrator,
     GaussHermiteIntegrator,
     GaussianCovModel,
     GridIntegrator,
@@ -36,14 +38,15 @@ def make_model():
 
 def test_gaussian_integrators_agree_with_analytic_reference():
     problem = make_model().freeze(np.array([0.35]))
+    unbounded = replace(problem, bounds=None)
     exact = AnalyticGaussianIntegrator().integrate(problem).logz
 
-    laplace = LaplaceIntegrator().integrate(problem).logz
-    gh = GaussHermiteIntegrator(n_nodes=9).integrate(problem).logz
+    laplace = LaplaceIntegrator().integrate(unbounded).logz
+    gh = GaussHermiteIntegrator(n_nodes=9).integrate(unbounded).logz
     grid = GridIntegrator(n_nodes=45).integrate(problem).logz
     uniform_grid = UniformGridIntegrator(n_nodes=101).integrate(problem).logz
     laplace_is = (
-        LaplaceISIntegrator(n_draws=4096, seed=11).integrate(problem).logz
+        LaplaceISIntegrator(n_draws=4096, seed=11).integrate(unbounded).logz
     )
 
     assert abs(laplace - exact) < 1e-7
@@ -53,12 +56,16 @@ def test_gaussian_integrators_agree_with_analytic_reference():
     assert abs(laplace_is - exact) < 5e-3
 
 
-def test_marginal_likelihood_records_laplace_is_diagnostics(tmp_path):
+def test_marginal_likelihood_records_bounded_laplace_is_diagnostics(tmp_path):
     path = tmp_path / "diagnostics.jsonl"
     recorder = IntegratorDiagnosticRecorder(path)
     likelihood = MarginalizedLogLikelihood(
         make_model(),
-        LaplaceISIntegrator(n_draws=32, seed=4),
+        BoundedLaplaceISIntegrator(
+            n_residual_draws=32,
+            box_probability_draws=4096,
+            seed=4,
+        ),
         keep_state=False,
         diagnostic_recorder=recorder,
     )
@@ -72,12 +79,12 @@ def test_marginal_likelihood_records_laplace_is_diagnostics(tmp_path):
     assert records[0]["status"] == "success"
     assert records[0]["s"] == 0.35
     assert records[0]["logz"] == result.logz
-    assert records[0]["n_draws"] == 32
+    assert records[0]["n_residual_draws"] == 32
     assert records[0]["model_freeze_seconds"] >= 0.0
     assert records[0]["fast_integration_seconds"] >= 0.0
     assert result.diagnostics["model_freeze_seconds"] >= 0.0
     assert result.diagnostics["fast_integration_seconds"] >= 0.0
-    assert "ess_fraction" in records[0]
+    assert "residual_ess" in records[0]
     assert "fast_mode_f0" in records[0]
     assert "fast_mode_f1" in records[0]
     assert "log_weights" not in records[0]

@@ -14,7 +14,7 @@ included, the YAML applies the Gaussian prior
 - DESI DR2 BAO likelihood data
 - GetDist and Matplotlib
 
-The default Laplace-IS integrator needs no additional package. Selecting
+The default bounded Laplace-IS integrator needs no additional package. Selecting
 `VegasIntegrator` or `NautilusIntegrator` requires the example-local `vegas` or
 `nautilus-sampler` package respectively.
 
@@ -23,8 +23,9 @@ The default Laplace-IS integrator needs no additional package. Selecting
 Edit `config.py` to set paths and the fast-space integrator. The default is:
 
 ```python
-INTEGRATOR = LaplaceISIntegrator(
-    n_draws=4096,
+INTEGRATOR = BoundedLaplaceISIntegrator(
+    n_residual_draws=4096,
+    box_probability_draws=131_072,
     seed=42,
     use_common_randoms=True,
     maxiter=2000,
@@ -34,7 +35,8 @@ INTEGRATOR = LaplaceISIntegrator(
 )
 ```
 
-Any `FastIntegrator` can be assigned to `INTEGRATOR`, for example:
+Any integrator that accepts finite bounds can be assigned to `INTEGRATOR`, for
+example:
 
 ```python
 INTEGRATOR = VegasIntegrator(
@@ -72,7 +74,7 @@ with its normalized conditional importance weight. The resulting GetDist chain
 is therefore weighted rather than conditionally resampled.
 
 `RESAMPLING_INTEGRATOR` is independent of `INTEGRATOR`. It must return weighted
-conditional samples, so `LaplaceISIntegrator` is the default and
+conditional samples, so `BoundedLaplaceISIntegrator` is the default and
 `NautilusIntegrator` is also supported. Common random numbers are disabled for
 this stage because the final posterior draws should use independent random
 streams. Conditionals below `WARN_CONDITIONAL_ESS_FRACTION` emit a warning and

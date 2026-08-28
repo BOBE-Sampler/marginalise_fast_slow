@@ -37,9 +37,14 @@ def main() -> None:
         problem = model.freeze(cfg.SLOW_REFERENCE)
         res = cfg.INTEGRATOR.integrate(problem)
         print(f"  logz = {res.logz}")
-        for k in ("optimizer_success", "n_finite_weights", "ess_fraction",
-                  "in_box_fraction", "scaled_hessian_min_eigenvalue",
-                  "proposal_cholesky_jitter"):
+        for k in (
+            "optimizer_success",
+            "n_residual_finite_weights",
+            "residual_ess",
+            "box_probability",
+            "hessian_regularized_min_eigenvalue",
+            "proposal_cholesky_jitter",
+        ):
             if k in res.diagnostics:
                 print(f"    {k} = {res.diagnostics[k]}")
     except Exception as exc:  # noqa: BLE001

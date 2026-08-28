@@ -61,11 +61,6 @@ def main() -> None:
     ess = np.asarray(recovered.diagnostics["conditional_ess"])
     ess_fraction = np.asarray(recovered.diagnostics["conditional_ess_fraction"])
     max_weight = np.asarray(recovered.diagnostics["max_normalized_weight"])
-    in_box = np.asarray(recovered.diagnostics["in_box_fraction"])
-    finite_in_box = in_box[np.isfinite(in_box)]
-    in_box_summary = (
-        f"{np.mean(finite_in_box):.3f}" if len(finite_in_box) else "unavailable"
-    )
     print(
         f"recovered {len(posterior.samples)} weighted joint draws from "
         f"{recovered.diagnostics['n_unique_slow']} unique slow points"
@@ -74,8 +69,7 @@ def main() -> None:
         "conditional ESS: "
         f"min={np.min(ess):.1f}, median={np.median(ess):.1f}; "
         f"ESS/N min={np.min(ess_fraction):.3f}, "
-        f"median={np.median(ess_fraction):.3f}; "
-        f"mean in-box fraction={in_box_summary}"
+        f"median={np.median(ess_fraction):.3f}"
     )
     if recovered.diagnostics["n_low_ess"]:
         print(

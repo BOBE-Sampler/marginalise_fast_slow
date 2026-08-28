@@ -158,10 +158,10 @@ def find_map(
         return -value, -grad_scaled
 
     method = "L-BFGS-B" if problem.bounds is not None else "BFGS"
-    if int(maxcor) < 1:
-        raise ValueError("maxcor must be positive")
     options: dict[str, float | int] = {"maxiter": maxiter}
     if method == "L-BFGS-B":
+        if int(maxcor) < 1:
+            raise ValueError("maxcor must be positive")
         options["maxcor"] = int(maxcor)
     if ftol is not None and method == "L-BFGS-B":
         options["ftol"] = ftol
@@ -199,7 +199,7 @@ def kkt_diagnostics(
     mode,
     scale,
 ) -> dict[str, Any]:
-    """Return coordinate-scaled KKT diagnostics for a constrained maximum."""
+    """Return stationarity diagnostics, including KKT fields when bounded."""
 
     mode = np.asarray(mode, dtype=np.float64)
     scale = np.asarray(scale, dtype=np.float64)
@@ -208,22 +208,31 @@ def kkt_diagnostics(
     except Exception:
         gradient = np.full(problem.dim, np.nan, dtype=np.float64)
 
-    if problem.bounds is None:
-        lower_distance = np.full(problem.dim, np.inf, dtype=np.float64)
-        upper_distance = np.full(problem.dim, np.inf, dtype=np.float64)
-        active_lower = np.zeros(problem.dim, dtype=bool)
-        active_upper = np.zeros(problem.dim, dtype=bool)
-    else:
-        bounds = np.asarray(problem.bounds, dtype=np.float64)
-        width = bounds[:, 1] - bounds[:, 0]
-        tolerance = 1e-6 * width
-        lower_distance = (mode - bounds[:, 0]) / scale
-        upper_distance = (bounds[:, 1] - mode) / scale
-        active_lower = mode - bounds[:, 0] <= tolerance
-        active_upper = bounds[:, 1] - mode <= tolerance
-
-    free = ~(active_lower | active_upper)
     scaled_gradient = scale * gradient
+    finite = np.all(np.isfinite(scaled_gradient))
+
+    def norm(values) -> float:
+        return float(np.linalg.norm(values)) if finite else float("inf")
+
+    diagnostics = {
+        "gradient_norm": (
+            float(np.linalg.norm(gradient))
+            if np.all(np.isfinite(gradient))
+            else float("nan")
+        ),
+        "scaled_gradient_norm": norm(scaled_gradient),
+    }
+    if problem.bounds is None:
+        return diagnostics
+
+    bounds = np.asarray(problem.bounds, dtype=np.float64)
+    width = bounds[:, 1] - bounds[:, 0]
+    tolerance = 1e-6 * width
+    lower_distance = (mode - bounds[:, 0]) / scale
+    upper_distance = (bounds[:, 1] - mode) / scale
+    active_lower = mode - bounds[:, 0] <= tolerance
+    active_upper = bounds[:, 1] - mode <= tolerance
+    free = ~(active_lower | active_upper)
     violation = np.abs(scaled_gradient)
     violation = np.where(
         active_lower,
@@ -235,39 +244,35 @@ def kkt_diagnostics(
         np.maximum(-scaled_gradient, 0.0),
         violation,
     )
-    finite = np.all(np.isfinite(scaled_gradient))
-
-    def norm(values) -> float:
-        return float(np.linalg.norm(values)) if finite else float("inf")
-
     lower_indices = np.flatnonzero(active_lower).tolist()
     upper_indices = np.flatnonzero(active_upper).tolist()
     nearest_distance = np.minimum(lower_distance, upper_distance)
-    return {
-        "gradient_norm": (
-            float(np.linalg.norm(gradient))
-            if np.all(np.isfinite(gradient))
-            else float("nan")
-        ),
-        "scaled_gradient_norm": norm(scaled_gradient),
-        "free_gradient_norm": norm(scaled_gradient[free]),
-        "kkt_norm": norm(violation),
-        "max_kkt_violation": (
-            float(np.max(violation))
-            if finite and violation.size
-            else (0.0 if finite else float("inf"))
-        ),
-        "n_at_bound": int(np.sum(active_lower | active_upper)),
-        "n_active_lower_bounds": len(lower_indices),
-        "n_active_upper_bounds": len(upper_indices),
-        "active_lower_bound_indices": lower_indices,
-        "active_upper_bound_indices": upper_indices,
-        "active_lower_bound_names": [problem.names[i] for i in lower_indices],
-        "active_upper_bound_names": [problem.names[i] for i in upper_indices],
-        "scaled_distance_to_lower_bound": lower_distance.tolist(),
-        "scaled_distance_to_upper_bound": upper_distance.tolist(),
-        "scaled_distance_to_nearest_bound": nearest_distance.tolist(),
-    }
+    diagnostics.update(
+        {
+            "free_gradient_norm": norm(scaled_gradient[free]),
+            "kkt_norm": norm(violation),
+            "max_kkt_violation": (
+                float(np.max(violation))
+                if finite and violation.size
+                else (0.0 if finite else float("inf"))
+            ),
+            "n_at_bound": int(np.sum(active_lower | active_upper)),
+            "n_active_lower_bounds": len(lower_indices),
+            "n_active_upper_bounds": len(upper_indices),
+            "active_lower_bound_indices": lower_indices,
+            "active_upper_bound_indices": upper_indices,
+            "active_lower_bound_names": [
+                problem.names[i] for i in lower_indices
+            ],
+            "active_upper_bound_names": [
+                problem.names[i] for i in upper_indices
+            ],
+            "scaled_distance_to_lower_bound": lower_distance.tolist(),
+            "scaled_distance_to_upper_bound": upper_distance.tolist(),
+            "scaled_distance_to_nearest_bound": nearest_distance.tolist(),
+        }
+    )
+    return diagnostics
 
 
 def fit_laplace(
@@ -317,10 +322,12 @@ def fit_laplace(
         scale_used = np.asarray(
             getattr(opt, "coordinate_scale", np.ones(problem.dim))
         )
-        if (
-            kkt_diagnostics(problem, mode, scale_used)["max_kkt_violation"]
-            > warm_restart_pgtol
-        ):
+        mode_diagnostics = kkt_diagnostics(problem, mode, scale_used)
+        stationarity = mode_diagnostics.get(
+            "max_kkt_violation",
+            mode_diagnostics["scaled_gradient_norm"],
+        )
+        if stationarity > warm_restart_pgtol:
             cold_mode, cold_logp, cold_opt = find_map(
                 problem,
                 initial=None,
@@ -371,8 +378,8 @@ def fit_laplace(
         gradient = finite_difference_gradient(problem.evaluate, mode)
     if not np.all(np.isfinite(gradient)):
         raise IntegrationFailure(
-            "Could not construct a bounded quadratic proposal because the "
-            "gradient at the constrained mode is non-finite",
+            "Could not construct a Laplace proposal because the gradient at "
+            "the mode is non-finite",
             reason="invalid_mode_gradient",
         )
     _, proposal_cholesky_jitter = cholesky_with_jitter(covariance)
@@ -380,7 +387,6 @@ def fit_laplace(
         "optimizer_success": bool(getattr(opt, "success", False)),
         "optimizer_message": str(getattr(opt, "message", "")),
         "optimizer_iterations": int(getattr(opt, "nit", 0)),
-        "optimizer_maxcor": int(maxcor),
         "optimizer_used_gradient": bool(getattr(opt, "gradient_used", False)),
         "logp_at_mode": float(logp),
         "warm_restarted": warm_restarted,
@@ -388,6 +394,8 @@ def fit_laplace(
         "coordinate_scale_max": float(np.max(scale)),
         "proposal_cholesky_jitter": proposal_cholesky_jitter,
     }
+    if problem.bounds is not None:
+        diagnostics["optimizer_maxcor"] = int(maxcor)
     diagnostics.update(kkt_diagnostics(problem, mode, scale))
     diagnostics.update(hessian_diagnostics)
     diagnostics.update(covariance_diagnostics(covariance))

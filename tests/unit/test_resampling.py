@@ -4,10 +4,10 @@ import numpy as np
 import pytest
 
 from marg_fast_slow import (
+    BoundedLaplaceISIntegrator,
+    BoundedLaplaceIntegrator,
     FastIntegrator,
     GaussianCovModel,
-    LaplaceISIntegrator,
-    LaplaceIntegrator,
     MarginalResult,
     resample_joint_posterior,
     systematic_resample,
@@ -57,8 +57,9 @@ def test_systematic_resample_reproduces_weight_proportions():
 
 
 def test_joint_resampling_recovers_gaussian_conditionals_reproducibly():
-    integrator = LaplaceISIntegrator(
-        n_draws=2048,
+    integrator = BoundedLaplaceISIntegrator(
+        n_residual_draws=2048,
+        box_probability_draws=4096,
         seed=9,
         use_common_randoms=False,
     )
@@ -76,7 +77,10 @@ def test_joint_resampling_recovers_gaussian_conditionals_reproducibly():
     first = resample_joint_posterior(**kwargs)
     second = resample_joint_posterior(**kwargs)
 
-    assert first.joint_samples.shape == (3 * integrator.n_draws, 2)
+    assert first.joint_samples.shape == (
+        3 * integrator.n_residual_draws,
+        2,
+    )
     np.testing.assert_array_equal(first.joint_samples, second.joint_samples)
     np.testing.assert_array_equal(first.weights, second.weights)
     np.testing.assert_allclose(jnp.sum(first.weights), 1.0, atol=1e-12)
@@ -103,7 +107,9 @@ def test_joint_resampling_requires_sample_producing_integrator():
             _two_param_model(),
             slow_samples=jnp.array([[0.0]]),
             slow_weights=jnp.ones(1),
-            conditional_integrator=LaplaceIntegrator(),
+            conditional_integrator=BoundedLaplaceIntegrator(
+                box_probability_draws=4096
+            ),
             n_slow=1,
         )
 

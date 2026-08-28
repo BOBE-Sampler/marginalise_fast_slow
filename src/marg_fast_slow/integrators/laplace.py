@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import math
 import time
+import warnings
 from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 from jax.scipy.linalg import cho_solve
-from jax.scipy.special import logsumexp
 
 from marg_fast_slow.gaussian_box import estimate_gaussian_box_probability
 from marg_fast_slow.optimization import fit_laplace
@@ -24,7 +24,6 @@ from marg_fast_slow.utils import (
     GaussianProposal,
     cholesky_with_jitter,
     effective_sample_size,
-    in_box_fraction,
     in_bounds,
     log_weight_summary,
     slogdet_positive,
@@ -33,24 +32,15 @@ from marg_fast_slow.utils import (
 from .base import FastIntegrator
 
 
-@dataclass(slots=True)
-class QuadraticProposal:
-    """Local quadratic target and its completing-square Gaussian."""
-
-    reference: object
-    logp_reference: float
-    gradient: object
-    precision: object
-    covariance: object
-    shifted_mean: object
-    log_unbounded_normalizer: float
-
-    def log_quadratic(self, points):
-        points = jnp.atleast_2d(points)
-        delta = points - self.reference
-        linear = delta @ self.gradient
-        quadratic = jnp.einsum("ni,ij,nj->n", delta, self.precision, delta)
-        return self.logp_reference + linear - 0.5 * quadratic
+def _warn_if_bounded(problem: FastProblem, integrator: str) -> None:
+    if problem.bounds is not None:
+        warnings.warn(
+            f"{integrator} uses problem.bounds for optimization but does not "
+            "apply bounded-Laplace corrections; use its bounded counterpart "
+            "for a boundary-aware approximation",
+            RuntimeWarning,
+            stacklevel=3,
+        )
 
 
 def _fixed_box_normals(
@@ -115,18 +105,42 @@ def _rejection_sample_truncated(
 
 
 @dataclass(slots=True)
-class BoxProbabilityEstimate:
-    """Replicated Monte Carlo estimate of a Gaussian box probability."""
+class _ImportanceStatistics:
+    log_mean: float
+    log_mean_error: float
+    ess: float
+    n_finite: int
 
-    log_probability: float
-    log_probability_err: float
-    replicate_log_probabilities: np.ndarray
-    n_candidates: int
-    n_inside: int
+
+def _importance_statistics(log_weights) -> _ImportanceStatistics | None:
+    """Summarise importance weights, treating non-finite values as zero."""
+
+    finite = jnp.isfinite(log_weights)
+    n_finite = int(jnp.sum(finite))
+    if not n_finite:
+        return None
+    maximum = jnp.max(jnp.where(finite, log_weights, -jnp.inf))
+    shifted = jnp.where(finite, jnp.exp(log_weights - maximum), 0.0)
+    mean = jnp.mean(shifted)
+    error = (
+        jnp.std(shifted, ddof=1) / jnp.sqrt(len(shifted)) / mean
+        if len(shifted) > 1
+        else 0.0
+    )
+    return _ImportanceStatistics(
+        log_mean=float(maximum + jnp.log(mean)),
+        log_mean_error=float(error),
+        ess=float(effective_sample_size(log_weights)),
+        n_finite=n_finite,
+    )
 
 
 class LaplaceIntegrator(FastIntegrator):
-    """MAP plus Hessian Gaussian approximation."""
+    """Unbounded MAP plus Hessian Gaussian approximation.
+
+    Supplied bounds constrain optimization but trigger a warning because this
+    integrator does not apply bounded-Laplace corrections.
+    """
 
     method = "laplace"
 
@@ -134,28 +148,22 @@ class LaplaceIntegrator(FastIntegrator):
         self,
         *,
         maxiter: int = 1000,
-        maxcor: int = 10,
         hessian_floor: float = 1e-10,
         hessian_relative_floor: float = 1e-8,
         max_proposal_condition: float = 1e8,
         covariance_diagonal_shrinkage: float = 0.0,
-        ftol: float | None = None,
         gtol: float | None = None,
         coordinate_scale: bool = True,
         curvature_floor: float = 1e-12,
         warm_restart_pgtol: float = 1.0,
     ) -> None:
         self.maxiter = int(maxiter)
-        self.maxcor = int(maxcor)
-        if self.maxcor < 1:
-            raise ValueError("maxcor must be positive")
         self.hessian_floor = float(hessian_floor)
         self.hessian_relative_floor = float(hessian_relative_floor)
         self.max_proposal_condition = float(max_proposal_condition)
         self.covariance_diagonal_shrinkage = float(
             covariance_diagonal_shrinkage
         )
-        self.ftol = ftol
         self.gtol = gtol
         self.coordinate_scale = bool(coordinate_scale)
         self.curvature_floor = float(curvature_floor)
@@ -166,8 +174,24 @@ class LaplaceIntegrator(FastIntegrator):
         problem: FastProblem,
         state: IntegratorState | None = None,
     ) -> MarginalResult:
+        _warn_if_bounded(problem, type(self).__name__)
         fit = self._fit(problem, state)
         return self._result_from_fit(problem, fit, state)
+
+    def _fit_options(self) -> dict:
+        return {
+            "maxiter": self.maxiter,
+            "hessian_floor": self.hessian_floor,
+            "hessian_relative_floor": self.hessian_relative_floor,
+            "max_proposal_condition": self.max_proposal_condition,
+            "covariance_diagonal_shrinkage": (
+                self.covariance_diagonal_shrinkage
+            ),
+            "gtol": self.gtol,
+            "coordinate_scale": self.coordinate_scale,
+            "curvature_floor": self.curvature_floor,
+            "warm_restart_pgtol": self.warm_restart_pgtol,
+        }
 
     def _fit(
         self,
@@ -180,17 +204,7 @@ class LaplaceIntegrator(FastIntegrator):
         return fit_laplace(
             problem,
             initial=initial,
-            maxiter=self.maxiter,
-            maxcor=self.maxcor,
-            hessian_floor=self.hessian_floor,
-            hessian_relative_floor=self.hessian_relative_floor,
-            max_proposal_condition=self.max_proposal_condition,
-            covariance_diagonal_shrinkage=self.covariance_diagonal_shrinkage,
-            ftol=self.ftol,
-            gtol=self.gtol,
-            coordinate_scale=self.coordinate_scale,
-            curvature_floor=self.curvature_floor,
-            warm_restart_pgtol=self.warm_restart_pgtol,
+            **self._fit_options(),
         )
 
     def _result_from_fit(
@@ -310,17 +324,19 @@ class BoundedLaplaceIntegrator(LaplaceIntegrator):
     ) -> None:
         super().__init__(
             maxiter=maxiter,
-            maxcor=maxcor,
             hessian_floor=hessian_floor,
             hessian_relative_floor=hessian_relative_floor,
             max_proposal_condition=max_proposal_condition,
             covariance_diagonal_shrinkage=covariance_diagonal_shrinkage,
-            ftol=ftol,
             gtol=gtol,
             coordinate_scale=coordinate_scale,
             curvature_floor=curvature_floor,
             warm_restart_pgtol=warm_restart_pgtol,
         )
+        self.maxcor = int(maxcor)
+        if self.maxcor < 1:
+            raise ValueError("maxcor must be positive")
+        self.ftol = ftol
         self.box_probability_draws = int(box_probability_draws)
         if self.box_probability_draws <= 0:
             raise ValueError("box_probability_draws must be positive")
@@ -335,6 +351,12 @@ class BoundedLaplaceIntegrator(LaplaceIntegrator):
         )
         self.seed = int(seed)
         self.use_common_randoms = bool(use_common_randoms)
+
+    def _fit_options(self) -> dict:
+        return super()._fit_options() | {
+            "maxcor": self.maxcor,
+            "ftol": self.ftol,
+        }
 
     def _bounded_core(
         self,
@@ -633,30 +655,15 @@ class BoundedLaplaceISIntegrator(BoundedLaplaceIntegrator):
                 -jnp.inf,
                 logp_true - log_quadratic,
             )
-            finite = jnp.isfinite(residual_log_weights)
-            n_finite = int(jnp.sum(finite))
-            if n_finite == 0:
+            statistics = _importance_statistics(residual_log_weights)
+            if statistics is None:
                 applied = False
                 residual_reason = "no_finite_residual_weights"
             else:
-                max_w = jnp.max(
-                    jnp.where(finite, residual_log_weights, -jnp.inf)
-                )
-                shifted = jnp.where(
-                    finite,
-                    jnp.exp(residual_log_weights - max_w),
-                    0.0,
-                )
-                mean_shifted = jnp.mean(shifted)
-                residual_log_mean = float(max_w + jnp.log(mean_shifted))
-                residual_err = float(
-                    jnp.std(shifted, ddof=1)
-                    / jnp.sqrt(self.n_residual_draws)
-                    / mean_shifted
-                    if self.n_residual_draws > 1
-                    else 0.0
-                )
-                ess = float(effective_sample_size(residual_log_weights))
+                residual_log_mean = statistics.log_mean
+                residual_err = statistics.log_mean_error
+                n_finite = statistics.n_finite
+                ess = statistics.ess
                 logz = core.logz_bounded + residual_log_mean
                 logz_err = float(
                     math.sqrt(
@@ -704,7 +711,11 @@ class BoundedLaplaceISIntegrator(BoundedLaplaceIntegrator):
 
 
 class LaplaceISIntegrator(LaplaceIntegrator):
-    """Laplace proposal with an importance-sampling correction."""
+    """Unbounded Laplace proposal with an importance-sampling correction.
+
+    Supplied bounds constrain optimization but trigger a warning because this
+    integrator does not apply bounded-Laplace corrections.
+    """
 
     method = "laplace_is"
 
@@ -714,20 +725,12 @@ class LaplaceISIntegrator(LaplaceIntegrator):
         n_draws: int = 4096,
         seed: int = 0,
         proposal_std_scale: float = 1.0,
-        proposal_method: str = "bounded_quadratic",
         use_common_randoms: bool = True,
-        box_probability_draws: int = 131_072,
-        box_probability_replicates: int = 4,
-        rejection_chunk_size: int = 4096,
-        max_candidate_multiplier: float = 200.0,
-        min_box_probability: float = 1.0e-3,
         maxiter: int = 1000,
-        maxcor: int = 10,
         hessian_floor: float = 1e-10,
         hessian_relative_floor: float = 1e-8,
         max_proposal_condition: float = 1e8,
         covariance_diagonal_shrinkage: float = 0.0,
-        ftol: float | None = None,
         gtol: float | None = None,
         coordinate_scale: bool = True,
         curvature_floor: float = 1e-12,
@@ -735,12 +738,10 @@ class LaplaceISIntegrator(LaplaceIntegrator):
     ) -> None:
         super().__init__(
             maxiter=maxiter,
-            maxcor=maxcor,
             hessian_floor=hessian_floor,
             hessian_relative_floor=hessian_relative_floor,
             max_proposal_condition=max_proposal_condition,
             covariance_diagonal_shrinkage=covariance_diagonal_shrinkage,
-            ftol=ftol,
             gtol=gtol,
             coordinate_scale=coordinate_scale,
             curvature_floor=curvature_floor,
@@ -756,51 +757,19 @@ class LaplaceISIntegrator(LaplaceIntegrator):
             or self.proposal_std_scale <= 0.0
         ):
             raise ValueError("proposal_std_scale must be finite and positive")
-        if proposal_method not in {"unbounded", "bounded_quadratic"}:
-            raise ValueError(
-                "proposal_method must be 'unbounded' or 'bounded_quadratic'"
-            )
-        self.proposal_method = proposal_method
         self.use_common_randoms = bool(use_common_randoms)
-        self.box_probability_draws = int(box_probability_draws)
-        self.box_probability_replicates = int(box_probability_replicates)
-        self.rejection_chunk_size = int(rejection_chunk_size)
-        self.max_candidate_multiplier = float(max_candidate_multiplier)
-        self.min_box_probability = float(min_box_probability)
-        if self.box_probability_draws <= 0:
-            raise ValueError("box_probability_draws must be positive")
-        if self.box_probability_replicates <= 0:
-            raise ValueError("box_probability_replicates must be positive")
-        if self.box_probability_draws % self.box_probability_replicates:
-            raise ValueError(
-                "box_probability_draws must be divisible by "
-                "box_probability_replicates"
-            )
-        if self.rejection_chunk_size <= 0:
-            raise ValueError("rejection_chunk_size must be positive")
-        if (
-            not np.isfinite(self.max_candidate_multiplier)
-            or self.max_candidate_multiplier < 1.0
-        ):
-            raise ValueError("max_candidate_multiplier must be at least one")
-        if not 0.0 < self.min_box_probability < 1.0:
-            raise ValueError("min_box_probability must lie in (0, 1)")
 
     def integrate(
         self,
         problem: FastProblem,
         state: IntegratorState | None = None,
     ) -> MarginalResult:
-        if self.proposal_method == "bounded_quadratic":
-            return self._integrate_bounded_quadratic(problem, state)
-        return self._integrate_unbounded(problem, state)
-
-    def _integrate_unbounded(
-        self,
-        problem: FastProblem,
-        state: IntegratorState | None,
-    ) -> MarginalResult:
-        laplace_result = super().integrate(problem, state=state)
+        _warn_if_bounded(problem, type(self).__name__)
+        laplace_result = self._result_from_fit(
+            problem,
+            self._fit(problem, state),
+            state,
+        )
         mode = jnp.asarray(laplace_result.mode)
         covariance = (
             jnp.asarray(laplace_result.covariance)
@@ -835,39 +804,15 @@ class LaplaceISIntegrator(LaplaceIntegrator):
             samples = proposal.standard_to_physical(standard_normals)
             next_key = key
 
-        inside = (
-            in_bounds(samples, problem.bounds)
-            if problem.bounds is not None
-            else jnp.ones(len(samples), dtype=bool)
-        )
-        # Evaluate a padded power-of-two batch of valid samples. The old path
-        # sent every distinct in-box count to JAX, causing repeated JIT
-        # compilations; this bounds the cache to a small set of stable shapes
-        # without paying for every out-of-box proposal in an expensive target.
-        inside_indices = np.flatnonzero(np.asarray(inside, dtype=bool))
-        n_inside = len(inside_indices)
-        target_batch_size = 0
-        logp = jnp.full(self.n_draws, -jnp.inf)
-        if n_inside:
-            target_batch_size = 1 << (n_inside - 1).bit_length()
-            evaluation_samples = (
-                jnp.broadcast_to(
-                    mode,
-                    (target_batch_size, problem.dim),
-                )
-                .at[:n_inside]
-                .set(samples[inside_indices])
+        logp = problem.evaluate_batch(samples)
+        if logp.shape != (self.n_draws,):
+            raise IntegrationFailure(
+                "Batch target returned an incompatible shape: "
+                f"{logp.shape}, expected {(self.n_draws,)}",
+                reason="invalid_target_shape",
             )
-            evaluated_logp = problem.evaluate_batch(evaluation_samples)
-            if evaluated_logp.shape != (target_batch_size,):
-                raise IntegrationFailure(
-                    "Batch target returned an incompatible shape: "
-                    f"{evaluated_logp.shape}, expected {(target_batch_size,)}",
-                    reason="invalid_target_shape",
-                )
-            logp = logp.at[inside_indices].set(evaluated_logp[:n_inside])
         logq = proposal.log_prob(samples)
-        bad_target = inside & (jnp.isnan(logp) | jnp.isposinf(logp))
+        bad_target = jnp.isnan(logp) | jnp.isposinf(logp)
         bad_proposal = ~jnp.isfinite(logq)
         if bool(jnp.any(bad_target)) or bool(jnp.any(bad_proposal)):
             diagnostics = {
@@ -890,32 +835,14 @@ class LaplaceISIntegrator(LaplaceIntegrator):
             -jnp.inf,
             logp - logq,
         )
-        finite = jnp.isfinite(log_weights)
-        if not bool(jnp.any(finite)):
+        statistics = _importance_statistics(log_weights)
+        if statistics is None:
             raise IntegrationFailure(
                 "Laplace importance sampling produced no finite weights",
                 reason="no_finite_importance_weights",
-                diagnostics={
-                    "n_draws": self.n_draws,
-                    "in_box_fraction": float(jnp.mean(inside)),
-                },
+                diagnostics={"n_draws": self.n_draws},
             )
-        max_log_weight = jnp.max(jnp.where(finite, log_weights, -jnp.inf))
-        shifted = jnp.where(
-            finite,
-            jnp.exp(log_weights - max_log_weight),
-            0.0,
-        )
-        mean_shifted = jnp.mean(shifted)
-        logz = float(max_log_weight + jnp.log(mean_shifted))
-        se_shifted = (
-            jnp.std(shifted, ddof=1) / jnp.sqrt(len(shifted))
-            if len(shifted) > 1
-            else 0.0
-        )
-        logz_err = float(se_shifted / mean_shifted)
 
-        ess = effective_sample_size(log_weights)
         _, jitter = cholesky_with_jitter(covariance)
         next_state = IntegratorState(
             mode=mode,
@@ -927,27 +854,18 @@ class LaplaceISIntegrator(LaplaceIntegrator):
             {
                 "laplace_logz": float(laplace_result.logz),
                 "n_draws": self.n_draws,
-                "n_finite_weights": int(jnp.sum(finite)),
-                "ess": float(ess),
-                "ess_fraction": float(ess / self.n_draws),
-                "in_box_fraction": (
-                    in_box_fraction(samples, problem.bounds)
-                    if problem.bounds is not None
-                    else 1.0
-                ),
+                "n_finite_weights": statistics.n_finite,
+                "ess": statistics.ess,
+                "ess_fraction": statistics.ess / self.n_draws,
                 "proposal_cholesky_jitter": jitter,
                 "proposal_covariance_multiplier": self.proposal_std_scale**2,
                 "proposal_std_scale": self.proposal_std_scale,
-                "proposal_method": self.proposal_method,
-                "target_batch_size": target_batch_size,
-                "target_batch_padded": target_batch_size - n_inside,
-                "logsumexp_weights": float(logsumexp(log_weights)),
             }
         )
         diagnostics.update(log_weight_summary(log_weights))
         return MarginalResult(
-            logz=logz,
-            logz_err=logz_err,
+            logz=statistics.log_mean,
+            logz_err=statistics.log_mean_error,
             method=self.method,
             diagnostics=diagnostics,
             state=next_state,
@@ -955,323 +873,4 @@ class LaplaceISIntegrator(LaplaceIntegrator):
             covariance=covariance,
             samples=samples,
             log_weights=log_weights,
-        )
-
-    def _quadratic_proposal(self, fit) -> QuadraticProposal:
-        covariance = (
-            jnp.asarray(fit.covariance)
-            * self.proposal_std_scale**2
-        )
-        precision = (
-            jnp.asarray(fit.precision)
-            / self.proposal_std_scale**2
-        )
-        gradient = jnp.asarray(fit.gradient)
-        reference = jnp.asarray(fit.mode)
-        shifted_mean = reference + covariance @ gradient
-        gradient_shift = 0.5 * gradient @ covariance @ gradient
-        log_unbounded_normalizer = float(
-            fit.logp
-            + gradient_shift
-            + 0.5 * len(reference) * jnp.log(2.0 * jnp.pi)
-            + 0.5 * slogdet_positive(covariance)
-        )
-        arrays = (covariance, precision, gradient, reference, shifted_mean)
-        if not all(bool(jnp.all(jnp.isfinite(array))) for array in arrays):
-            raise IntegrationFailure(
-                "Bounded quadratic proposal contains non-finite values",
-                reason="invalid_bounded_quadratic_proposal",
-            )
-        return QuadraticProposal(
-            reference=reference,
-            logp_reference=float(fit.logp),
-            gradient=gradient,
-            precision=precision,
-            covariance=covariance,
-            shifted_mean=shifted_mean,
-            log_unbounded_normalizer=log_unbounded_normalizer,
-        )
-
-    def _integration_keys(self, state: IntegratorState | None):
-        key = (
-            state.random_key
-            if state is not None and state.random_key is not None
-            else jax.random.PRNGKey(self.seed)
-        )
-        if self.use_common_randoms:
-            integration_key = key
-            next_key = key
-        else:
-            next_key, integration_key = jax.random.split(key)
-        probability_key, residual_key = jax.random.split(integration_key)
-        return probability_key, residual_key, next_key
-
-    def _estimate_box_probability(
-        self,
-        proposal: GaussianProposal,
-        bounds,
-        key,
-    ) -> BoxProbabilityEstimate:
-        per_replicate = (
-            self.box_probability_draws // self.box_probability_replicates
-        )
-        standard_normals = jax.random.normal(
-            key,
-            (
-                self.box_probability_replicates,
-                per_replicate,
-                len(proposal.mean),
-            ),
-        )
-        candidates = proposal.standard_to_physical(
-            standard_normals.reshape((-1, len(proposal.mean)))
-        )
-        inside = np.asarray(in_bounds(candidates, bounds), dtype=bool).reshape(
-            self.box_probability_replicates,
-            per_replicate,
-        )
-        replicate_probabilities = np.mean(inside, axis=1)
-        probability = float(np.mean(replicate_probabilities))
-        n_inside = int(np.sum(inside))
-        if probability <= 0.0:
-            raise IntegrationFailure(
-                "Gaussian box-probability panel contained no valid samples",
-                reason="zero_box_probability_estimate",
-                diagnostics={
-                    "box_probability_draws": self.box_probability_draws,
-                    "box_probability_replicates": (
-                        self.box_probability_replicates
-                    ),
-                },
-            )
-        if self.box_probability_replicates > 1:
-            probability_error = float(
-                np.std(replicate_probabilities, ddof=1)
-                / np.sqrt(self.box_probability_replicates)
-            )
-        else:
-            probability_error = float(
-                np.sqrt(probability * (1.0 - probability) / per_replicate)
-            )
-        replicate_logs = np.full(
-            self.box_probability_replicates,
-            -np.inf,
-            dtype=np.float64,
-        )
-        positive = replicate_probabilities > 0.0
-        replicate_logs[positive] = np.log(replicate_probabilities[positive])
-        return BoxProbabilityEstimate(
-            log_probability=float(np.log(probability)),
-            log_probability_err=probability_error / probability,
-            replicate_log_probabilities=replicate_logs,
-            n_candidates=self.box_probability_draws,
-            n_inside=n_inside,
-        )
-
-    def _sample_truncated_gaussian(
-        self,
-        proposal: GaussianProposal,
-        bounds,
-        key,
-    ) -> tuple[jax.Array, int]:
-        max_candidates = int(
-            math.ceil(self.max_candidate_multiplier * self.n_draws)
-        )
-        accepted = []
-        n_accepted = 0
-        n_candidates = 0
-        chunk_index = 0
-        while n_accepted < self.n_draws and n_candidates < max_candidates:
-            chunk_size = min(
-                self.rejection_chunk_size,
-                max_candidates - n_candidates,
-            )
-            chunk_key = jax.random.fold_in(key, chunk_index)
-            candidates, _ = proposal.sample(chunk_key, chunk_size)
-            inside_indices = np.flatnonzero(
-                np.asarray(in_bounds(candidates, bounds), dtype=bool)
-            )
-            remaining = self.n_draws - n_accepted
-            if len(inside_indices):
-                selected = inside_indices[:remaining]
-                accepted.append(candidates[selected])
-                n_accepted += len(selected)
-            n_candidates += chunk_size
-            chunk_index += 1
-        if n_accepted < self.n_draws:
-            raise IntegrationFailure(
-                "Truncated-Gaussian rejection sampler exhausted its candidate "
-                "budget",
-                reason="truncated_gaussian_rejection_exhausted",
-                diagnostics={
-                    "n_accepted": n_accepted,
-                    "n_candidates": n_candidates,
-                    "max_candidate_multiplier": self.max_candidate_multiplier,
-                },
-            )
-        return jnp.concatenate(accepted, axis=0), n_candidates
-
-    def _integrate_bounded_quadratic(
-        self,
-        problem: FastProblem,
-        state: IntegratorState | None,
-    ) -> MarginalResult:
-        if problem.bounds is None:
-            raise ValueError(
-                "proposal_method='bounded_quadratic' requires finite bounds"
-            )
-        fit = self._fit(problem, state)
-        quadratic = self._quadratic_proposal(fit)
-        proposal = GaussianProposal(
-            quadratic.shifted_mean,
-            quadratic.covariance,
-        )
-        probability_key, residual_key, next_key = self._integration_keys(state)
-        box = self._estimate_box_probability(
-            proposal,
-            problem.bounds,
-            probability_key,
-        )
-        box_probability = math.exp(box.log_probability)
-        if box_probability < self.min_box_probability:
-            raise IntegrationFailure(
-                "Bounded quadratic Gaussian has too little mass inside the "
-                "box for rejection sampling",
-                reason="box_probability_below_rejection_threshold",
-                diagnostics={
-                    "box_probability": box_probability,
-                    "min_box_probability": self.min_box_probability,
-                },
-            )
-        samples, rejection_candidates = self._sample_truncated_gaussian(
-            proposal,
-            problem.bounds,
-            residual_key,
-        )
-        logp = problem.evaluate_batch(samples)
-        if logp.shape != (self.n_draws,):
-            raise IntegrationFailure(
-                "Batch target returned an incompatible shape: "
-                f"{logp.shape}, expected {(self.n_draws,)}",
-                reason="invalid_target_shape",
-            )
-        bad_target = jnp.isnan(logp) | jnp.isposinf(logp)
-        if bool(jnp.any(bad_target)):
-            raise IntegrationFailure(
-                "Non-finite target density in bounded quadratic importance "
-                "sampling",
-                reason="nonfinite_target_density",
-                diagnostics={
-                    "n_bad_target_density": int(jnp.sum(bad_target)),
-                },
-            )
-        log_quadratic = quadratic.log_quadratic(samples)
-        if not bool(jnp.all(jnp.isfinite(log_quadratic))):
-            raise IntegrationFailure(
-                "Non-finite quadratic density in bounded importance sampling",
-                reason="nonfinite_quadratic_density",
-            )
-        residual_log_weights = jnp.where(
-            jnp.isneginf(logp),
-            -jnp.inf,
-            logp - log_quadratic,
-        )
-        finite = jnp.isfinite(residual_log_weights)
-        if not bool(jnp.any(finite)):
-            raise IntegrationFailure(
-                "Bounded quadratic importance sampling produced no finite "
-                "residual weights",
-                reason="no_finite_importance_weights",
-                diagnostics={"n_draws": self.n_draws},
-            )
-        max_residual = jnp.max(
-            jnp.where(finite, residual_log_weights, -jnp.inf)
-        )
-        shifted = jnp.where(
-            finite,
-            jnp.exp(residual_log_weights - max_residual),
-            0.0,
-        )
-        mean_shifted = jnp.mean(shifted)
-        log_residual_mean = max_residual + jnp.log(mean_shifted)
-        residual_logz_err = (
-            jnp.std(shifted, ddof=1)
-            / jnp.sqrt(self.n_draws)
-            / mean_shifted
-            if self.n_draws > 1
-            else 0.0
-        )
-        logz = float(
-            quadratic.log_unbounded_normalizer
-            + box.log_probability
-            + log_residual_mean
-        )
-        logz_err = float(
-            jnp.sqrt(residual_logz_err**2 + box.log_probability_err**2)
-        )
-        ess = effective_sample_size(residual_log_weights)
-        metadata = dict(state.metadata) if state is not None else {}
-        next_state = IntegratorState(
-            mode=fit.mode,
-            random_key=next_key,
-            metadata=metadata,
-        )
-        diagnostics = dict(fit.diagnostics)
-        diagnostics.update(
-            {
-                "nfev": fit.nfev,
-                "laplace_logz": float(
-                    fit.logp
-                    + 0.5 * problem.dim * math.log(2.0 * math.pi)
-                    + 0.5 * slogdet_positive(fit.covariance)
-                ),
-                "proposal_method": self.proposal_method,
-                "proposal_std_scale": self.proposal_std_scale,
-                "proposal_covariance_multiplier": self.proposal_std_scale**2,
-                "quadratic_unbounded_logz": (
-                    quadratic.log_unbounded_normalizer
-                ),
-                "box_log_probability": box.log_probability,
-                "box_log_probability_err": box.log_probability_err,
-                "box_probability": box_probability,
-                "box_probability_draws": box.n_candidates,
-                "box_probability_inside": box.n_inside,
-                "box_probability_replicate_log_probabilities": (
-                    box.replicate_log_probabilities.tolist()
-                ),
-                "n_draws": self.n_draws,
-                "n_finite_weights": int(jnp.sum(finite)),
-                "ess": float(ess),
-                "ess_fraction": float(ess / self.n_draws),
-                "in_box_fraction": 1.0,
-                "rejection_candidates": rejection_candidates,
-                "rejection_acceptance": self.n_draws / rejection_candidates,
-                "target_batch_size": self.n_draws,
-                "target_batch_padded": 0,
-                "residual_log_mean": float(log_residual_mean),
-                "residual_logz_err": float(residual_logz_err),
-                "gradient_shift_log_normalizer": float(
-                    0.5
-                    * quadratic.gradient
-                    @ quadratic.covariance
-                    @ quadratic.gradient
-                ),
-                "shifted_mean_outside_box": bool(
-                    not jnp.all(
-                        in_bounds(quadratic.shifted_mean, problem.bounds)
-                    )
-                ),
-            }
-        )
-        diagnostics.update(log_weight_summary(residual_log_weights))
-        return MarginalResult(
-            logz=logz,
-            logz_err=logz_err,
-            method=self.method,
-            diagnostics=diagnostics,
-            state=next_state,
-            mode=fit.mode,
-            covariance=quadratic.covariance,
-            samples=samples,
-            log_weights=residual_log_weights,
         )

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-from marg_fast_slow import LaplaceISIntegrator
+from marg_fast_slow import BoundedLaplaceISIntegrator
 
 from jax_camspec import FAST_NAMES
 
@@ -27,8 +27,10 @@ FAST_REFERENCE = (
     1.0,
 )
 
-INTEGRATOR = LaplaceISIntegrator(
-    n_draws=4096,
+BOX_PROBABILITY_DRAWS = 131_072
+INTEGRATOR = BoundedLaplaceISIntegrator(
+    n_residual_draws=4096,
+    box_probability_draws=BOX_PROBABILITY_DRAWS,
     seed=42,
     use_common_randoms=True,
     maxiter=2000,
@@ -47,8 +49,9 @@ PRECONDITIONER_COVMAT = f"{MCMC_CHAIN_ROOT}.covmat"
 
 # Optional post-processing stage that reconstructs weighted slow+fast draws.
 RUN_FAST_RESAMPLING = True
-RESAMPLING_INTEGRATOR = LaplaceISIntegrator(
-    n_draws=1024,
+RESAMPLING_INTEGRATOR = BoundedLaplaceISIntegrator(
+    n_residual_draws=1024,
+    box_probability_draws=BOX_PROBABILITY_DRAWS,
     seed=123,
     use_common_randoms=False,
     maxiter=2000,

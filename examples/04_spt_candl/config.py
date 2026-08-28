@@ -9,7 +9,6 @@ import numpy as np
 from marg_fast_slow import (
     BoundedLaplaceISIntegrator,
     BoundedLaplaceIntegrator,
-    LaplaceISIntegrator,
 )
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -398,15 +397,6 @@ BOX_PROBABILITY_DRAWS = 131_072
 def _build_integrator(kind: str, *, seed: int, use_common_randoms: bool):
     """Construct the fast integrator selected by MARG_INTEGRATOR."""
 
-    if kind == "laplace_is":
-        return LaplaceISIntegrator(
-            n_draws=8_000,
-            proposal_method="bounded_quadratic",
-            proposal_std_scale=1.2,
-            seed=seed,
-            use_common_randoms=use_common_randoms,
-            **_FIT_KWARGS,
-        )
     if kind == "bounded_laplace":
         return BoundedLaplaceIntegrator(
             box_probability_draws=BOX_PROBABILITY_DRAWS,
@@ -425,7 +415,7 @@ def _build_integrator(kind: str, *, seed: int, use_common_randoms: bool):
             **_FIT_KWARGS,
         )
     raise ValueError(
-        "MARG_INTEGRATOR must be 'laplace_is', 'bounded_laplace', or "
+        "MARG_INTEGRATOR must be 'bounded_laplace' or "
         f"'bounded_laplace_is'; got {kind!r}"
     )
 

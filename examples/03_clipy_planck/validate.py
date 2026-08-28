@@ -48,12 +48,24 @@ def main(*, run_nautilus: bool = False) -> None:
         f"parameters at bounds: {result.diagnostics['n_at_bound']}"
     )
     print(
-        "scaled Hessian minimum eigenvalue: "
-        f"{result.diagnostics['scaled_hessian_min_eigenvalue']:.3e}"
+        "regularized Hessian minimum eigenvalue: "
+        f"{result.diagnostics['hessian_regularized_min_eigenvalue']:.3e}"
     )
+    if "residual_ess" in result.diagnostics:
+        if result.diagnostics["residual_correction_applied"]:
+            ess_fraction = (
+                result.diagnostics["residual_ess"]
+                / result.diagnostics["n_residual_draws"]
+            )
+            print(f"residual importance ESS/N: {ess_fraction:.4f}")
+        else:
+            print(
+                "residual importance correction: not applied "
+                f"({result.diagnostics['residual_correction_reason']})"
+            )
     print(
-        f"importance ESS/N: {result.diagnostics['ess_fraction']:.4f}; "
-        f"in-box fraction: {result.diagnostics['in_box_fraction']:.4f}"
+        "Gaussian box probability: "
+        f"{result.diagnostics['box_probability']:.4g}"
     )
     if difference > 1.0e-8:
         raise RuntimeError("scalar and batched clipy evaluations disagree")

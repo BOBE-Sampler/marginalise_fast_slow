@@ -41,7 +41,7 @@ pip install -e '.[dev]'
 ```python
 import numpy as np
 
-from marg_fast_slow import GaussianCovModel, LaplaceISIntegrator
+from marg_fast_slow import BoundedLaplaceISIntegrator, GaussianCovModel
 from marg_fast_slow.likelihoods import MarginalizedLogLikelihood
 
 model = GaussianCovModel(
@@ -52,7 +52,10 @@ model = GaussianCovModel(
     fast_names=["f0", "f1"],
 )
 
-likelihood = MarginalizedLogLikelihood(model, LaplaceISIntegrator(n_draws=2048))
+likelihood = MarginalizedLogLikelihood(
+    model,
+    BoundedLaplaceISIntegrator(n_residual_draws=2048),
+)
 logz = likelihood(np.array([0.2]))
 ```
 
