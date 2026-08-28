@@ -1,4 +1,4 @@
-"""Recover the SPT nuisance posterior from a stored slow-space BOBE chain."""
+"""Recover full-SPT nuisance parameters for either combined SPT example."""
 
 from __future__ import annotations
 
@@ -26,7 +26,9 @@ def main() -> None:
     bobe_names = bobe.getParamNames().list()
     slow_columns = [bobe_names.index(name) for name in cfg.SLOW]
     slow_samples = bobe.samples[:, slow_columns]
-    print(f"loaded {len(slow_samples)} weighted BOBE slow samples from {bobe_root}")
+    print(
+        f"loaded {len(slow_samples)} weighted BOBE slow samples from {bobe_root}"
+    )
 
     model = build_model(cfg)
     recovered = resample_joint_posterior(
@@ -83,28 +85,15 @@ def main() -> None:
         )
     print(f"saved recovered joint chain -> {cfg.RESAMPLED_CHAIN_ROOT}.txt")
 
-    reference = load_reference_samples(cfg)
-    plot_samples = [posterior]
-    filled = [True]
-    colors = ["#006FED"]
-    line_widths = [1.2]
-    legend_labels = [posterior.label]
-    if reference is not None:
-        plot_samples.append(reference)
-        filled.append(False)
-        colors.append("black")
-        line_widths.append(1.5)
-        legend_labels.append(reference.label)
-
     fast_plotter = plots.get_subplot_plotter(subplot_size=1.0)
     fast_plotter.settings.legend_fontsize = 12
     fast_plotter.triangle_plot(
-        plot_samples,
+        [posterior],
         params=list(cfg.FAST),
-        filled=filled,
-        contour_colors=colors,
-        contour_lws=line_widths,
-        legend_labels=legend_labels,
+        filled=True,
+        contour_colors=["#006FED"],
+        contour_lws=[1.2],
+        legend_labels=[posterior.label],
     )
     fast_plot_path = f"{cfg.RESAMPLED_CHAIN_ROOT}_fast.pdf"
     fast_plotter.export(fast_plot_path)
@@ -128,23 +117,35 @@ def main() -> None:
         label=posterior.label,
         sampler="uncorrelated",
     )
-    joint_plot_samples = [joint_posterior]
-    if reference is not None:
-        joint_plot_samples.append(reference)
-
     joint_plotter = plots.get_subplot_plotter(subplot_size=0.9)
     joint_plotter.settings.legend_fontsize = 12
     joint_plotter.triangle_plot(
-        joint_plot_samples,
+        [joint_posterior],
         params=names,
-        filled=filled,
-        contour_colors=colors,
-        contour_lws=line_widths,
-        legend_labels=legend_labels,
+        filled=True,
+        contour_colors=["#006FED"],
+        contour_lws=[1.2],
+        legend_labels=[posterior.label],
     )
     joint_plot_path = f"{cfg.RESAMPLED_CHAIN_ROOT}_joint.pdf"
     joint_plotter.export(joint_plot_path)
     print(f"saved slow+fast comparison -> {joint_plot_path}")
+
+    reference = load_reference_samples(cfg)
+    if reference is not None:
+        slow_plotter = plots.get_subplot_plotter(subplot_size=1.8)
+        slow_plotter.settings.legend_fontsize = 12
+        slow_plotter.triangle_plot(
+            [posterior, reference],
+            params=list(cfg.SLOW),
+            filled=[True, False],
+            contour_colors=["#006FED", "black"],
+            contour_lws=[1.2, 1.5],
+            legend_labels=[posterior.label, reference.label],
+        )
+        slow_plot_path = f"{cfg.RESAMPLED_CHAIN_ROOT}_slow_vs_spt_lite.pdf"
+        slow_plotter.export(slow_plot_path)
+        print(f"saved slow reference comparison -> {slow_plot_path}")
     print(f"finished in {(time.time() - start) / 60.0:.2f} min")
 
 

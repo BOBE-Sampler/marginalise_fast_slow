@@ -125,9 +125,7 @@ class IntegratorDiagnosticRecorder:
             if isinstance(error, IntegrationFailure):
                 record["integration_failure_reason"] = error.reason
                 for key, value in error.diagnostics.items():
-                    output_key = (
-                        key if key not in record else f"failure_{key}"
-                    )
+                    output_key = key if key not in record else f"failure_{key}"
                     record[output_key] = _json_compatible(value)
 
         with self._lock:
@@ -368,8 +366,20 @@ class MarginalizedLogLikelihood:
         start = time.perf_counter()
         try:
             problem = self.model.freeze(slow_params)
+            freeze_finished = time.perf_counter()
             state = self.state if self.keep_state else None
             result = self.integrator.integrate(problem, state=state)
+            integration_finished = time.perf_counter()
+            diagnostics = dict(result.diagnostics)
+            diagnostics.update(
+                {
+                    "model_freeze_seconds": freeze_finished - start,
+                    "fast_integration_seconds": (
+                        integration_finished - freeze_finished
+                    ),
+                }
+            )
+            result = replace(result, diagnostics=diagnostics)
             if self.logz_offset:
                 # Prior-normalise the marginal likelihood. Only logz is shifted;
                 # the fast-conditional samples/weights used by resampling are

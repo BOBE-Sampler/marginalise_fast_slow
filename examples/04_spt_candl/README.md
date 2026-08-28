@@ -1,134 +1,153 @@
-# Example 04: SPT-3G D1 TTTEEE with candl
+# Example 04: full SPT-3G D1 T&E + MUSE
 
-This example evaluates the SPT-3G D1 temperature and polarization likelihood
-with candl. CosmoPowerJAX computes the spectra at each six-dimensional LCDM
-point, after which 43 foreground, calibration, beam, and leakage parameters are
-marginalised. BOBE therefore runs only in the six-dimensional slow space.
+This directory contains two fast/slow examples using the SPT-3G D1 data
+combination called `D1` in arXiv:2506.20707v2:
 
-The likelihood is JAX differentiable in all fast parameters. Native JAX
-gradients and Hessians are used by the shared Laplace and Laplace-IS
-integrators. This extends the dimensional sequence from 9D CamSpec and 21D
-clipy to a 43D fast conditional.
+| `MARG_MODEL` | slow space | fast space |
+|---|---:|---:|
+| `lcdm` | 6 LCDM parameters | 43 primary T&E nuisance parameters |
+| `nnu_yhe` | LCDM + Neff + YHe (8 parameters) | the same 43 nuisance parameters |
 
-candl includes the SPT Gaussian nuisance priors and the
-`tau = 0.051 +/- 0.006` prior in `log_like`. The tau value is passed into the
-frozen fast likelihood, so this prior is already part of the marginalised slow
-likelihood and must not be added again in BOBE.
+Both examples combine:
+
+- the full multifrequency primary TT/TE/EE likelihood exposed by
+  `spt_candl_data.SPT3G_D1_TnE_multifreq`; and
+- only the `ϕϕ` component of the SPT-3G two-year MUSE likelihood.
+
+MUSE's own systematics are already analytically marginalized by the released
+likelihood. Its contribution depends only on the slow cosmology. The explicit
+fast conditional is therefore exactly the 43-dimensional candl nuisance
+space. candl supplies the nuisance Gaussian priors and the
+`tau = 0.051 +/- 0.006` prior; no second tau prior is added.
+
+## Theory and parameterization
+
+CLASS computes lensed TT/TE/EE spectra for candl and the raw lensing-potential
+`C_L^phiphi` spectrum for MUSE. The accuracy settings and massive-neutrino
+convention follow the released SPT chain YAML files. Both examples sample
+`100 theta_s`, as those chains do. In the extended model the public `Neff`
+coordinate is translated to CLASS with `N_ur = Neff - 1`, matching the
+reference-chain definition, and `YHe` is passed directly.
+
+The finite BOBE boxes are capped at 12 one-dimensional posterior standard
+deviations, measured from the corresponding SPT-lite reference chain after the
+configured 30% burn-in. This avoids asking BOBE to explore the deliberately
+broad Cobaya top-hat priors in the release. The YHe and Neff bounds are already
+narrower than this cap and retain the released priors exactly:
+`0.1 < YHe < 0.5` and `2 < Neff < 6`.
 
 ## Requirements
 
-Install the main package with the BOBE integration, then install these
-example-specific packages separately:
+Install this package with BOBE plus the SPT-specific dependencies:
 
-- BOBE
-- candl
-- spt-candl-data
-- CosmoPowerJAX
-- GetDist
-- Matplotlib
-
-CAMB is needed only for the optional emulator comparison. VEGAS and
-Nautilus require `vegas` and `nautilus-sampler`, respectively, if those
-integrators are selected.
-
-## Inputs
-
-The production calculation needs these SPT-trained CosmoPowerJAX files:
-
-```text
-cosmopower_models/cmb_spt_TT_NN.npz
-cosmopower_models/cmb_spt_TE_PCAplusNN.npz
-cosmopower_models/cmb_spt_EE_NN.npz
+```bash
+pip install -e '.[bobe,spt]'
 ```
 
-`config.py` first looks for them inside this example and then at the existing
-prototype directory `marginalise_fast_slow/spt/cosmopower_models`. Edit
-`EMULATOR_DIRECTORIES` for another machine. The SPT likelihood data are loaded
-from the `spt_candl_data` package.
+The `spt` extra uses candl, `spt-candl-data`, CLASS, GetDist, and the official
+NASA LAMBDA MUSE archive. To install MUSE separately:
 
-An optional full-joint NUTS reference is expected at:
-
-```text
-chains/nuts_reference.npz
+```bash
+pip install 'muse3glike @ https://lambda.gsfc.nasa.gov/data/suborbital/SPT/muse_3g_like_march_2025.zip#subdirectory=muse_3g_like_march_2025'
 ```
 
-It must contain `samples` and `all_params` arrays. The existing prototype NUTS
-result is used as a local fallback. When available, this sample provides both
-the posterior comparison and the default LCDM Gaussian optimizer
-preconditioner. Set `REFERENCE_NPZ = None` to disable plotting the reference,
-and set `PRECONDITIONER_NPZ = None` independently to test the local-Hessian
-optimizer fallback.
+The old CosmoPower files are no longer used: the extended model and MUSE need
+spectra outside those LCDM-only TT/TE/EE emulators.
 
-At every slow point, the Gaussian is conditioned on the six LCDM parameters.
-Its conditional nuisance mean and widths initialize and scale the optimizer;
-the converged target likelihood and its local JAX Hessian still define the
-actual Laplace or Laplace-IS approximation.
+## Reference chains
+
+The downloaded released chains are expected at:
+
+```text
+chains/LCDM/S1920lite_MPP_No_OLE/CLASS.*.txt
+chains/Neff_Yp/S1920lite_MPP_No_OLE/CLASS.*.txt
+```
+
+They use SPT-lite + MUSE, whereas the examples use full multifrequency SPT +
+MUSE. Plotting projects both results onto the configured cosmological slow
+space. It intentionally does not compare the full nuisance posterior because
+the lite chains contain only their two calibration parameters.
+
+An existing full-primary LCDM NUTS sample is used only as a numerical
+preconditioner for the 43-dimensional nuisance optimizer. It is not plotted as
+a scientific reference. If it is absent, the integrator falls back to local
+Hessian scaling.
 
 ## Validate
 
-From this directory, run:
+Run the cheaper theory/likelihood/derivative checks for each model first:
 
 ```bash
-python validate.py
+MARG_MODEL=lcdm python validate.py --skip-integral
+MARG_MODEL=nnu_yhe python validate.py --skip-integral
 ```
 
-This checks scalar against chunked-batch candl evaluations, native JAX
-derivatives, bounded MAP optimization, Hessian quality, and the Laplace-IS
-importance ESS at the configured reference cosmology. The first call includes
-JAX and CosmoPower compilation overhead.
+Omit `--skip-integral` to include the configured 43D Laplace-IS calculation.
+Add `--nautilus` for a much more expensive independent nested-sampling check.
+The validation reports the standalone MUSE log likelihood, CLASS-derived H0
+and YHe, scalar/batch agreement, candl fast derivatives, and reference-chain
+availability.
 
-To compare the CosmoPower and CAMB likelihood values at the same nuisance
-points, run:
+Profile a reference slow point separately from any BOBE checkpoint with:
 
 ```bash
-python validate.py --camb
+MARG_MODEL=lcdm python benchmark_speed.py
+MARG_MODEL=nnu_yhe python benchmark_speed.py
 ```
 
-For an expensive independent 43D evidence calculation, install Nautilus and
-run:
-
-```bash
-python validate.py --nautilus
-```
-
-Nautilus at 43 dimensions is intended as a sparse reference check rather than
-the production estimator.
+The first integral includes JAX compilation and the second reports steady-state
+optimizer, box-probability, residual-correction, and estimated total timings.
+Use `--residual-draws 512` to measure the optional speed/Monte-Carlo-error
+tradeoff without changing the configured run or its name. Production remains at
+2,048 residual draws by default.
 
 ## Run BOBE
 
 ```bash
-python run_marg.py
+MARG_MODEL=lcdm python run_marg.py
+MARG_MODEL=nnu_yhe python run_marg.py
 ```
 
-BOBE writes its GetDist chain and metadata under `results/`. The script always
-writes a six-parameter triangle plot and overlays the full-joint NUTS projection
-when `REFERENCE_NPZ` exists. Select another shared integrator by editing
-`INTEGRATOR` in `config.py`.
+As in the clipy example, `lcdm` is the default, so plain `python run_marg.py`
+runs LCDM. `neff_yhe` remains accepted as an alias for `nnu_yhe`.
 
-The default uses common random numbers in Laplace-IS so the numerical correction
-varies smoothly over neighboring cosmologies. Before a long run, inspect the
-validation ESS, in-box fraction, optimizer convergence, and agreement with
-Nautilus at a few representative points. VEGAS and Nautilus costs grow sharply
-in this 43D space.
-
-## Recover nuisance parameters
-
-Set `RUN_FAST_RESAMPLING = True` to run recovery after BOBE, or process an
-existing BOBE chain directly with:
+Select the fast integrator with `MARG_INTEGRATOR`. The default is the
+boundary-aware residual importance sampler:
 
 ```bash
-python resample_fast.py
+MARG_INTEGRATOR=bounded_laplace_is python run_marg.py
+MARG_INTEGRATOR=bounded_laplace python run_marg.py
+MARG_INTEGRATOR=laplace_is python run_marg.py
 ```
 
-The recovery stage draws weighted fast proposals at selected slow posterior
-points and writes a weighted 49D GetDist chain. It also writes a fast-only
-triangle and a complete slow-plus-fast triangle, with the NUTS reference when
-available. The saved chain and fast-only plot retain all importance proposals;
-the joint plot uses approximately one conditional draw per selected slow draw
-so GetDist does not mistake thousands of proposals at one cosmology for
-independent slow samples.
+Each model/integrator pair gets a distinct name in the shared `results/`
+directory. Every evaluation is recorded in
+`<name>_integrator_diagnostics.jsonl`, and the slow triangle is overlaid with
+the selected SPT-lite + MUSE reference. New diagnostic records include separate
+`model_freeze_seconds` and `fast_integration_seconds` fields.
 
-Fast resampling is substantially more expensive than the slow-only plot.
-Increase `N_RESAMPLED_SLOW` to improve slow-fast contour smoothness. Increase
-the proposal count when conditional ESS is poor. Low ESS fractions warn by
-default, while `MIN_CONDITIONAL_ESS` remains the absolute hard floor.
+BOBE can also be seeded with bounded draws from a weighted Gaussian fit to the
+selected reference chain, using the same interface as the clipy run:
+
+```bash
+MARG_MODEL=nnu_yhe python run_marg.py \
+  --reference-init-points 8 --reference-init-seed 42
+```
+
+The default `MARG_LOGZ_OFFSET=auto` normalizes the internal candl Gaussian
+fast priors, uniform fast priors, and the candl tau prior. Set
+`MARG_LOGZ_OFFSET=raw` for the unnormalized fast integral, or provide a numeric
+constant explicitly. A CLASS call at release accuracy is substantially slower
+than the old LCDM emulator call, so these are production-scale runs.
+
+## Recover primary-SPT nuisance parameters
+
+After a BOBE run, reconstruct weighted full-space samples with:
+
+```bash
+MARG_MODEL=lcdm python resample_fast.py
+MARG_MODEL=nnu_yhe python resample_fast.py
+```
+
+The recovered fast and joint plots contain the full-SPT result alone. A
+separate slow plot compares it with the appropriate lite reference chain.

@@ -152,7 +152,7 @@ def main(*, n_reference_init: int = 0, reference_init_seed: int = 0) -> None:
     bobe = BOBE(
         loglikelihood=likelihood,
         likelihood_name=cfg.NAME,
-        resume=True,
+        resume=False,
         resume_file=os.path.join(cfg.RESULTS_DIR, cfg.NAME),
         save_dir=cfg.RESULTS_DIR,
         save=True,
@@ -182,10 +182,10 @@ def main(*, n_reference_init: int = 0, reference_init_seed: int = 0) -> None:
         batch_size=5,
         ns_n_points=10,
         num_hmc_warmup=1024,
-        num_hmc_samples=8192,
+        num_hmc_samples=4096,
         mc_points_size=512,
         num_chains=4,
-        logz_threshold=0.25,
+        logz_threshold=0.5,
         do_final_ns=False,
     )
     print(

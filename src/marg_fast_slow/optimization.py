@@ -106,6 +106,7 @@ def find_map(
     *,
     use_grad: bool = True,
     maxiter: int = 1000,
+    maxcor: int = 10,
     ftol: float | None = None,
     gtol: float | None = None,
     coordinate_scale: bool = True,
@@ -160,7 +161,11 @@ def find_map(
         return -value, -grad_scaled
 
     method = "L-BFGS-B" if problem.bounds is not None else "BFGS"
+    if int(maxcor) < 1:
+        raise ValueError("maxcor must be positive")
     options: dict[str, float | int] = {"maxiter": maxiter}
+    if method == "L-BFGS-B":
+        options["maxcor"] = int(maxcor)
     if ftol is not None and method == "L-BFGS-B":
         options["ftol"] = ftol
     if gtol is not None:
@@ -290,6 +295,7 @@ def fit_laplace(
     *,
     use_grad: bool = True,
     maxiter: int = 1000,
+    maxcor: int = 10,
     hessian_floor: float = 1e-10,
     hessian_relative_floor: float = 1e-8,
     max_proposal_condition: float = 1e8,
@@ -319,6 +325,7 @@ def fit_laplace(
         initial=initial,
         use_grad=use_grad,
         maxiter=maxiter,
+        maxcor=maxcor,
         ftol=ftol,
         gtol=gtol,
         coordinate_scale=coordinate_scale,
@@ -338,6 +345,7 @@ def fit_laplace(
                 initial=None,
                 use_grad=use_grad,
                 maxiter=maxiter,
+                maxcor=maxcor,
                 ftol=ftol,
                 gtol=gtol,
                 coordinate_scale=coordinate_scale,
@@ -391,6 +399,7 @@ def fit_laplace(
         "optimizer_success": bool(getattr(opt, "success", False)),
         "optimizer_message": str(getattr(opt, "message", "")),
         "optimizer_iterations": int(getattr(opt, "nit", 0)),
+        "optimizer_maxcor": int(maxcor),
         "optimizer_used_gradient": bool(getattr(opt, "gradient_used", False)),
         "logp_at_mode": float(logp),
         "warm_restarted": warm_restarted,

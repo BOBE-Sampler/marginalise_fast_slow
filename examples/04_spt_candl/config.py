@@ -1,4 +1,4 @@
-"""Configuration for SPT-3G D1 TTTEEE nuisance marginalisation."""
+"""Configuration for full SPT-3G D1 T&E + MUSE ϕϕ runs."""
 
 from __future__ import annotations
 
@@ -6,70 +6,128 @@ import os
 
 import numpy as np
 
-from marg_fast_slow import LaplaceISIntegrator
-
+from marg_fast_slow import (
+    BoundedLaplaceISIntegrator,
+    BoundedLaplaceIntegrator,
+    LaplaceISIntegrator,
+)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LEGACY_EXAMPLE = os.path.abspath(os.path.join(HERE, "..", "..", "..", "..", "spt"))
-
-# Put the three emulator files in the first directory for a self-contained
-# checkout. The second entry lets the existing local prototype run unchanged.
-EMULATOR_DIRECTORIES = (
-    os.path.join(HERE, "cosmopower_models"),
-    os.path.join(LEGACY_EXAMPLE, "cosmopower_models"),
+LEGACY_EXAMPLE = os.path.abspath(
+    os.path.join(HERE, "..", "..", "..", "..", "spt")
 )
 
-
-def resolve_emulator_directory() -> str:
-    for directory in EMULATOR_DIRECTORIES:
-        if all(
-            os.path.isfile(os.path.join(directory, filename))
-            for filename in (
-                "cmb_spt_TT_NN.npz",
-                "cmb_spt_TE_PCAplusNN.npz",
-                "cmb_spt_EE_NN.npz",
-            )
-        ):
-            return directory
-    return EMULATOR_DIRECTORIES[0]
-
-
-EMULATOR_DIRECTORY = resolve_emulator_directory()
-EMULATOR_FILES = {
-    "TT": os.path.join(EMULATOR_DIRECTORY, "cmb_spt_TT_NN.npz"),
-    "TE": os.path.join(EMULATOR_DIRECTORY, "cmb_spt_TE_PCAplusNN.npz"),
-    "EE": os.path.join(EMULATOR_DIRECTORY, "cmb_spt_EE_NN.npz"),
+# Match the clipy example convention: choose the cosmological model with
+# MARG_MODEL. ``neff_yhe`` is retained as an alias for ``nnu_yhe``.
+_MODEL_ALIASES = {"neff_yhe": "nnu_yhe"}
+_MODEL_ENV = os.environ.get("MARG_MODEL", "lcdm")
+MODEL = _MODEL_ALIASES.get(_MODEL_ENV, _MODEL_ENV)
+# Numerical BOBE boxes are no wider than 12 marginal posterior standard
+# deviations measured from each model's released SPT-lite reference chain.
+# Released physical prior limits are retained when they are already narrower.
+_MODELS = {
+    "lcdm": {
+        "title": "LCDM",
+        "slow": (
+            "omega_b",
+            "omega_cdm",
+            "theta_s_1e2",
+            "logA",
+            "n_s",
+            "tau_reio",
+        ),
+        "labels": (
+            r"\Omega_b h^2",
+            r"\Omega_c h^2",
+            r"100\theta_s",
+            r"\ln(10^{10} A_s)",
+            r"n_s",
+            r"\tau",
+        ),
+        "bounds": (
+            (0.0210, 0.0235),
+            (0.112, 0.130),
+            (1.0385, 1.0455),
+            (2.97, 3.14),
+            (0.88, 1.02),
+            (0.02, 0.09),
+        ),
+        "reference": (
+            0.02221735,
+            0.12090689,
+            1.04169928,
+            3.05471951,
+            0.94944479,
+            0.05073505,
+        ),
+        "chain_model": "LCDM",
+        "tag": "lcdm",
+    },
+    "nnu_yhe": {
+        "title": "LCDM + Neff + YHe",
+        "slow": (
+            "omega_b",
+            "omega_cdm",
+            "theta_s_1e2",
+            "logA",
+            "n_s",
+            "tau_reio",
+            "YHe",
+            "Neff",
+        ),
+        "labels": (
+            r"\Omega_b h^2",
+            r"\Omega_c h^2",
+            r"100\theta_s",
+            r"\ln(10^{10} A_s)",
+            r"n_s",
+            r"\tau",
+            r"Y_p",
+            r"N_{\rm eff}",
+        ),
+        "bounds": (
+            (0.0207, 0.0240),
+            (0.080, 0.168),
+            (1.0350, 1.0495),
+            (2.945, 3.165),
+            (0.85, 1.10),
+            (0.02, 0.09),
+            (0.10, 0.50),
+            (2.00, 6.00),
+        ),
+        "reference": (
+            0.02236544,
+            0.12004108,
+            1.04212890,
+            3.05585628,
+            0.96211908,
+            0.05088278,
+            0.26855451,
+            2.96736854,
+        ),
+        "chain_model": "Neff_Yp",
+        "tag": "nnu_yhe",
+    },
 }
-
-SLOW = ("H0", "ombh2", "omch2", "logA", "ns", "tau")
-SLOW_LABELS = (
-    r"H_0",
-    r"\Omega_b h^2",
-    r"\Omega_c h^2",
-    r"\ln(10^{10} A_s)",
-    r"n_s",
-    r"\tau",
+if MODEL not in _MODELS:
+    raise ValueError(
+        f"unknown MARG_MODEL {MODEL!r}; choose from {sorted(_MODELS)}"
+    )
+_MODEL = _MODELS[MODEL]
+MODEL_TITLE = _MODEL["title"]
+SLOW = tuple(_MODEL["slow"])
+SLOW_LABELS = tuple(_MODEL["labels"])
+SLOW_BOUNDS = np.asarray(_MODEL["bounds"], dtype=float)
+SLOW_REFERENCE = np.asarray(_MODEL["reference"], dtype=float)
+REFERENCE_CHAIN_ROOT = os.path.join(
+    HERE,
+    "chains",
+    _MODEL["chain_model"],
+    "S1920lite_MPP_No_OLE",
+    "CLASS",
 )
-SLOW_BOUNDS = np.array(
-    [
-        [60.0, 75.0],
-        [0.0205, 0.0240],
-        [0.100, 0.140],
-        [2.90, 3.20],
-        [0.88, 1.02],
-        [0.02, 0.10],
-    ]
-)
-SLOW_REFERENCE = np.array(
-    [
-        67.3,
-        0.022205552241797096,
-        0.12215852992670449,
-        3.0563293664848805,
-        0.948760147539579,
-        0.051,
-    ]
-)
+REFERENCE_IGNORE_ROWS = 0.3
+REFERENCE_LABEL = "SPT-lite + MUSE reference"
 
 FAST = (
     "EE_PolGalDust_Alpha",
@@ -251,54 +309,153 @@ FAST_LABELS = tuple(
     FAST_LABELS_BY_NAME.get(name, name.replace("_", r"\_")) for name in FAST
 )
 
+# The existing full-joint LCDM chain is used only to precondition the nuisance
+# optimizer. Scientific comparisons use the released SPT-lite + MUSE chains.
+PRECONDITIONER_NPZ_CANDIDATES = (
+    os.path.join(HERE, "chains", "nuts_reference.npz"),
+    os.path.join(LEGACY_EXAMPLE, "results", "bobe_spt", "nuts_reference.npz"),
+)
+PRECONDITIONER_NPZ = next(
+    (path for path in PRECONDITIONER_NPZ_CANDIDATES if os.path.isfile(path)),
+    PRECONDITIONER_NPZ_CANDIDATES[0],
+)
+
+PRECONDITIONER_SLOW = (
+    "omega_b",
+    "omega_cdm",
+    "logA",
+    "n_s",
+    "tau_reio",
+)
+PRECONDITIONER_SOURCE_NAMES = {
+    "omega_b": "ombh2",
+    "omega_cdm": "omch2",
+    "n_s": "ns",
+    "tau_reio": "tau",
+}
+
+# A 512-point candl batch is the fastest steady-state size measured on the
+# reference Apple CPU. Larger batches increase memory pressure without helping.
+FAST_BATCH_SIZE = 512
+MUSE_COMPONENTS = ("ϕϕ",)
+CLASS_LMAX = 6000
+CLASS_EXTRA_ARGS = {
+    "output": "tCl,pCl,lCl",
+    "non linear": "halofit",
+    "lensing": "yes",
+    "l_max_scalars": CLASS_LMAX,
+    "compute damping scale": "yes",
+    "N_ncdm": 1,
+    "m_ncdm": 0.06,
+    "deg_ncdm": 1,
+    "accurate_lensing": 1,
+    "delta_l_max": 1800,
+    "hyper_flat_approximation_nu": 7000.0,
+    "hyper_sampling_flat": 32.0,
+    "l_linstep": 20,
+    "l_logstep": 1.025,
+    "l_max_g": 40,
+    "l_max_ncdm": 30,
+    "l_max_pol_g": 60,
+    "l_max_ur": 35,
+    "l_switch_limber": 30.0,
+    "perturbations_sampling_stepsize": 0.05,
+    "radiation_streaming_approximation": 2,
+    "radiation_streaming_trigger_tau_over_tau_k": 240.0,
+    "start_large_k_at_tau_h_over_tau_k": 0.05,
+    "start_small_k_at_tau_c_over_tau_h": 0.0004,
+    "start_sources_at_tau_c_over_tau_h": 0.006,
+    "tight_coupling_trigger_tau_c_over_tau_h": 0.005,
+    "tight_coupling_trigger_tau_c_over_tau_k": 0.008,
+    "tol_ncdm_synchronous": 1.0e-6,
+    "transfer_neglect_delta_k_S_e": 0.17,
+    "transfer_neglect_delta_k_S_t0": 0.17,
+    "transfer_neglect_delta_k_S_t1": 0.05,
+    "transfer_neglect_delta_k_S_t2": 0.17,
+    "ur_fluid_approximation": 2,
+    "ur_fluid_trigger_tau_over_tau_k": 130.0,
+}
+
 PARAMETER_BOUNDS = dict(zip(SLOW, map(tuple, SLOW_BOUNDS), strict=True))
 PARAMETER_BOUNDS.update(FAST_BOUNDS_BY_NAME)
 PARAMETER_LABELS = dict(zip(SLOW, SLOW_LABELS, strict=True))
 PARAMETER_LABELS.update(dict(zip(FAST, FAST_LABELS, strict=True)))
 
-# The full 49D NUTS reference can be placed under chains/. The existing
-# prototype result is used locally when present.
-REFERENCE_NPZ_CANDIDATES = (
-    os.path.join(HERE, "chains", "nuts_reference.npz"),
-    os.path.join(LEGACY_EXAMPLE, "results", "bobe_spt", "nuts_reference.npz"),
+_FIT_KWARGS = dict(
+    maxiter=2_000,
+    # The 43D SPT conditional benefits substantially from retaining a full-rank
+    # L-BFGS history. This changes optimizer work, not the target or tolerance.
+    maxcor=len(FAST),
+    hessian_floor=1.0e-4,
+    hessian_relative_floor=1.0e-4,
+    ftol=1.0e-9,
+    gtol=1.0e-8,
+    coordinate_scale=True,
 )
-REFERENCE_NPZ = next(
-    (path for path in REFERENCE_NPZ_CANDIDATES if os.path.isfile(path)),
-    REFERENCE_NPZ_CANDIDATES[0],
-)
-PRECONDITIONER_NPZ = REFERENCE_NPZ
+BOX_PROBABILITY_DRAWS = 131_072
 
-FAST_BATCH_SIZE = 64
-INTEGRATOR = LaplaceISIntegrator(
-    n_draws=8_000,
-    covariance_scale=1.2**2,
+
+def _build_integrator(kind: str, *, seed: int, use_common_randoms: bool):
+    """Construct the fast integrator selected by MARG_INTEGRATOR."""
+
+    if kind == "laplace_is":
+        return LaplaceISIntegrator(
+            n_draws=8_000,
+            proposal_method="bounded_quadratic",
+            proposal_std_scale=1.2,
+            seed=seed,
+            use_common_randoms=use_common_randoms,
+            **_FIT_KWARGS,
+        )
+    if kind == "bounded_laplace":
+        return BoundedLaplaceIntegrator(
+            box_probability_draws=BOX_PROBABILITY_DRAWS,
+            seed=seed,
+            use_common_randoms=use_common_randoms,
+            **_FIT_KWARGS,
+        )
+    if kind == "bounded_laplace_is":
+        return BoundedLaplaceISIntegrator(
+            box_probability_draws=BOX_PROBABILITY_DRAWS,
+            n_residual_draws=2_048,
+            max_candidate_multiplier=2_000.0,
+            seed=seed,
+            residual_seed=seed,
+            use_common_randoms=use_common_randoms,
+            **_FIT_KWARGS,
+        )
+    raise ValueError(
+        "MARG_INTEGRATOR must be 'laplace_is', 'bounded_laplace', or "
+        f"'bounded_laplace_is'; got {kind!r}"
+    )
+
+
+INTEGRATOR_KIND = os.environ.get("MARG_INTEGRATOR", "bounded_laplace_is")
+INTEGRATOR = _build_integrator(
+    INTEGRATOR_KIND,
     seed=42,
     use_common_randoms=True,
-    maxiter=2_000,
-    hessian_floor=1.0e-4,
-    ftol=1.0e-9,
-    gtol=1.0e-8,
-    coordinate_scale=True,
 )
-
-NAME = f"candl_spt_ttteee_lcdm_{INTEGRATOR.method}"
+NAME = f"spt_d1_tne_muse_{_MODEL['tag']}_{INTEGRATOR.method}"
 RESULTS_DIR = os.path.join(HERE, "results")
 
+# Resolved after candl exposes its Gaussian prior blocks. "auto" normalizes
+# fast priors and the candl tau prior; "raw" keeps the unnormalized integral.
+LOGZ_OFFSET_SETTING = os.environ.get("MARG_LOGZ_OFFSET", "auto")
+
 RUN_FAST_RESAMPLING = False
-RESAMPLING_INTEGRATOR = LaplaceISIntegrator(
-    n_draws=6_000,
-    covariance_scale=1.2**2,
+RESAMPLING_INTEGRATOR = BoundedLaplaceISIntegrator(
+    n_residual_draws=512,
+    max_candidate_multiplier=2_000.0,
+    box_probability_draws=BOX_PROBABILITY_DRAWS,
     seed=123,
+    residual_seed=123,
     use_common_randoms=False,
-    maxiter=2_000,
-    hessian_floor=1.0e-4,
-    ftol=1.0e-9,
-    gtol=1.0e-8,
-    coordinate_scale=True,
+    **_FIT_KWARGS,
 )
 N_RESAMPLED_SLOW = 256
-MIN_CONDITIONAL_ESS = 1.0
-WARN_CONDITIONAL_ESS_FRACTION = 0.001
+MIN_CONDITIONAL_ESS = 0.25
+WARN_CONDITIONAL_ESS_FRACTION = 0.01
 LOW_ESS_ACTION = "warn"
 RESAMPLING_SEED = 123
 RESAMPLED_CHAIN_ROOT = os.path.join(

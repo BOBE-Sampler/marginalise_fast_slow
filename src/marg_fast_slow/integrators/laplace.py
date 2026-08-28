@@ -55,7 +55,9 @@ class QuadraticProposal:
         return jnp.float64(self.logp_reference) + linear - 0.5 * quadratic
 
 
-def _fixed_box_normals(metadata, *, draws: int, dim: int, seed: int, enabled: bool):
+def _fixed_box_normals(
+    metadata, *, draws: int, dim: int, seed: int, enabled: bool
+):
     """Return a cached fixed standard-normal panel for common-random reuse.
 
     Reusing one panel across neighbouring slow points makes the box-probability
@@ -70,7 +72,9 @@ def _fixed_box_normals(metadata, *, draws: int, dim: int, seed: int, enabled: bo
     panel = metadata.get("box_standard_normals")
     if panel is not None and tuple(jnp.shape(panel)) == shape:
         return panel
-    panel = jax.random.normal(jax.random.PRNGKey(seed), shape, dtype=jnp.float64)
+    panel = jax.random.normal(
+        jax.random.PRNGKey(seed), shape, dtype=jnp.float64
+    )
     metadata["box_standard_normals"] = panel
     return panel
 
@@ -134,6 +138,7 @@ class LaplaceIntegrator(FastIntegrator):
         self,
         *,
         maxiter: int = 1000,
+        maxcor: int = 10,
         hessian_floor: float = 1e-10,
         hessian_relative_floor: float = 1e-8,
         max_proposal_condition: float = 1e8,
@@ -145,6 +150,9 @@ class LaplaceIntegrator(FastIntegrator):
         warm_restart_pgtol: float = 1.0,
     ) -> None:
         self.maxiter = int(maxiter)
+        self.maxcor = int(maxcor)
+        if self.maxcor < 1:
+            raise ValueError("maxcor must be positive")
         self.hessian_floor = float(hessian_floor)
         self.hessian_relative_floor = float(hessian_relative_floor)
         self.max_proposal_condition = float(max_proposal_condition)
@@ -178,6 +186,7 @@ class LaplaceIntegrator(FastIntegrator):
             problem,
             initial=initial,
             maxiter=self.maxiter,
+            maxcor=self.maxcor,
             hessian_floor=self.hessian_floor,
             hessian_relative_floor=self.hessian_relative_floor,
             max_proposal_condition=self.max_proposal_condition,
@@ -311,6 +320,7 @@ class BoundedLaplaceIntegrator(LaplaceIntegrator):
         seed: int = 0,
         use_common_randoms: bool = True,
         maxiter: int = 1000,
+        maxcor: int = 10,
         hessian_floor: float = 1e-10,
         hessian_relative_floor: float = 1e-8,
         max_proposal_condition: float = 1e8,
@@ -323,6 +333,7 @@ class BoundedLaplaceIntegrator(LaplaceIntegrator):
     ) -> None:
         super().__init__(
             maxiter=maxiter,
+            maxcor=maxcor,
             hessian_floor=hessian_floor,
             hessian_relative_floor=hessian_relative_floor,
             max_proposal_condition=max_proposal_condition,
@@ -568,6 +579,7 @@ class BoundedLaplaceISIntegrator(BoundedLaplaceIntegrator):
         seed: int = 0,
         use_common_randoms: bool = True,
         maxiter: int = 1000,
+        maxcor: int = 10,
         hessian_floor: float = 1e-10,
         hessian_relative_floor: float = 1e-8,
         max_proposal_condition: float = 1e8,
@@ -586,6 +598,7 @@ class BoundedLaplaceISIntegrator(BoundedLaplaceIntegrator):
             seed=seed,
             use_common_randoms=use_common_randoms,
             maxiter=maxiter,
+            maxcor=maxcor,
             hessian_floor=hessian_floor,
             hessian_relative_floor=hessian_relative_floor,
             max_proposal_condition=max_proposal_condition,
@@ -624,9 +637,7 @@ class BoundedLaplaceISIntegrator(BoundedLaplaceIntegrator):
         core = self._bounded_core(problem, state)
         diagnostics = self._core_diagnostics(core)
 
-        residual_key = jax.random.fold_in(
-            core.box_key, self.residual_seed + 1
-        )
+        residual_key = jax.random.fold_in(core.box_key, self.residual_seed + 1)
         proposal = GaussianProposal(
             core.shifted_mean,
             jnp.asarray(core.fit.covariance, dtype=jnp.float64),
@@ -679,7 +690,9 @@ class BoundedLaplaceISIntegrator(BoundedLaplaceIntegrator):
                 applied = False
                 residual_reason = "no_finite_residual_weights"
             else:
-                max_w = jnp.max(jnp.where(finite, residual_log_weights, -jnp.inf))
+                max_w = jnp.max(
+                    jnp.where(finite, residual_log_weights, -jnp.inf)
+                )
                 shifted = jnp.where(
                     finite,
                     jnp.exp(residual_log_weights - max_w),
@@ -698,8 +711,7 @@ class BoundedLaplaceISIntegrator(BoundedLaplaceIntegrator):
                 logz = core.logz_bounded + residual_log_mean
                 logz_err = float(
                     math.sqrt(
-                        residual_err**2
-                        + core.box.log_probability_error**2
+                        residual_err**2 + core.box.log_probability_error**2
                     )
                 )
         else:
@@ -772,6 +784,7 @@ class LaplaceISIntegrator(LaplaceIntegrator):
         max_candidate_multiplier: float = 200.0,
         min_box_probability: float = 1.0e-3,
         maxiter: int = 1000,
+        maxcor: int = 10,
         hessian_floor: float = 1e-10,
         hessian_relative_floor: float = 1e-8,
         max_proposal_condition: float = 1e8,
@@ -784,6 +797,7 @@ class LaplaceISIntegrator(LaplaceIntegrator):
     ) -> None:
         super().__init__(
             maxiter=maxiter,
+            maxcor=maxcor,
             hessian_floor=hessian_floor,
             hessian_relative_floor=hessian_relative_floor,
             max_proposal_condition=max_proposal_condition,
