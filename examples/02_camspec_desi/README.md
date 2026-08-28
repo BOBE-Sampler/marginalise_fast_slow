@@ -25,13 +25,10 @@ Edit `config.py` to set paths and the fast-space integrator. The default is:
 ```python
 INTEGRATOR = BoundedLaplaceISIntegrator(
     n_residual_draws=4096,
-    box_probability_draws=131_072,
     seed=42,
-    use_common_randoms=True,
     maxiter=2000,
     ftol=1e-13,
     gtol=1e-10,
-    coordinate_scale=True,
 )
 ```
 
@@ -66,12 +63,17 @@ disabling preconditioning.
 
 ### Fast-parameter resampling
 
-Set `RUN_FAST_RESAMPLING = True` to reconstruct the marginalized CamSpec
-parameters after BOBE finishes. This stage uses the weighted BOBE slow posterior
-and samples the conditional fast posterior at `N_RESAMPLED_SLOW` selected
-cosmologies. Every fast proposal produced by `RESAMPLING_INTEGRATOR` is retained
-with its normalized conditional importance weight. The resulting GetDist chain
-is therefore weighted rather than conditionally resampled.
+Run the standalone recovery stage after BOBE finishes:
+
+```bash
+python resample_fast.py
+```
+
+It loads `results/{NAME}`, selects `N_RESAMPLED_SLOW` cosmologies from the
+weighted BOBE posterior, and samples their conditional fast posteriors. Every
+proposal produced by `RESAMPLING_INTEGRATOR` is retained with its normalized
+conditional importance weight, so the resulting GetDist chain is weighted
+rather than conditionally resampled.
 
 `RESAMPLING_INTEGRATOR` is independent of `INTEGRATOR`. It must return weighted
 conditional samples, so `BoundedLaplaceISIntegrator` is the default and
@@ -86,6 +88,12 @@ behaviour is needed.
 `MCMC_CHAIN_ROOT` points to the bundled GetDist chain root
 `chains/Camspec_DESI_fast_slow`, so the slow and recovered-fast triangle plots
 include the matching reference. Set it to `None` for BOBE-only plots.
+
+The recovery writes the weighted paired chain, a fast-parameter comparison PDF,
+and a triangle containing all slow and fast parameters. The joint triangle uses
+one conditional fast draw for each selected slow draw so GetDist smoothing is
+set by the number of independent slow locations. The saved chain and fast-only
+plot retain all weighted proposals.
 
 ## Reference MCMC
 
@@ -119,35 +127,10 @@ BOBE writes its chain and run metadata under `results/`. The script also writes
 a PDF triangle plot there. The first likelihood evaluation compiles the JAX
 CamSpec functions and is therefore slower than subsequent evaluations.
 
-When fast resampling is enabled, the same command additionally writes the
-weighted joint GetDist chain
-`results/{NAME}_joint_resampled_{RESAMPLING_INTEGRATOR.method}` and a
-fast-parameter triangle plot. Including both method names prevents one recovery
-method from overwriting another. Each output row contains the six slow
-cosmological parameters followed by the nine CamSpec parameters, preserving
-their posterior correlations. If `MCMC_CHAIN_ROOT` is configured, the
-fast-parameter plot includes that full joint reference chain; otherwise it plots
-the recovered posterior alone.
-
-To run only the recovery stage from an already-saved BOBE chain, use:
-
-```bash
-python resample_fast.py
-```
-
-This loads `results/{NAME}` directly and does not initialize or run BOBE. It
-writes the weighted paired chain, a fast-parameter comparison PDF, and a second
-comparison triangle containing all slow and fast parameters. When a reference
-chain is configured, both plots overlay it on the recovered posterior. The
-joint triangle uses one conditional fast draw for each resampled slow draw so
-that GetDist smooths the paired posterior using the number of independent slow
-locations rather than the much larger number of conditional proposals. The
-saved chain and fast-only plot retain all weighted proposals.
-
 ## Validate the JAX likelihood
 
 The standalone validation script compares the reconstructed JAX log posterior
-with Cobaya at the fast reference point and five nearby nuisance points:
+with Cobaya at five nearby nuisance points:
 
 ```bash
 python validate.py

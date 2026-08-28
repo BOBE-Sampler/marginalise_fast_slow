@@ -225,12 +225,6 @@ def main(*, n_reference_init: int = 0, reference_init_seed: int = 0) -> None:
     print(f"saved BOBE chain -> {os.path.join(cfg.RESULTS_DIR, cfg.NAME)}.txt")
     print(f"saved slow-parameter comparison -> {plot_path}")
 
-    if cfg.RUN_FAST_RESAMPLING:
-        from resample_fast import main as resample_fast
-
-        resample_fast()
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description=(

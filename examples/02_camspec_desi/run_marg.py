@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import os
-os.environ["XLA_FLAGS"] = "--xla_force_host_platform_device_count={}".format(os.cpu_count())
-
 import time
 
-import numpy as np
+os.environ["XLA_FLAGS"] = "--xla_force_host_platform_device_count={}".format(
+    os.cpu_count()
+)
 
-from marg_fast_slow import resample_joint_posterior
 from marg_fast_slow.adapters.bobe import build_bobe_marginal_likelihood
 from marg_fast_slow.adapters.cobaya import CobayaJoint
 

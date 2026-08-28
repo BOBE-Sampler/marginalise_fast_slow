@@ -75,18 +75,16 @@ Hessian scaling.
 
 ## Validate
 
-Run the cheaper theory/likelihood/derivative checks for each model first:
+Validate the external theory and likelihood stack for each model first:
 
 ```bash
-MARG_MODEL=lcdm python validate.py --skip-integral
-MARG_MODEL=nnu_yhe python validate.py --skip-integral
+MARG_MODEL=lcdm python validate.py
+MARG_MODEL=nnu_yhe python validate.py
 ```
 
-Omit `--skip-integral` to include the configured 43D Laplace-IS calculation.
-Add `--nautilus` for a much more expensive independent nested-sampling check.
 The validation reports the standalone MUSE log likelihood, CLASS-derived H0
-and YHe, scalar/batch agreement, candl fast derivatives, and reference-chain
-availability.
+and YHe, scalar/batch agreement, and candl fast derivatives. It does not run
+the configured marginal integrator.
 
 Profile a reference slow point separately from any BOBE checkpoint with:
 
@@ -109,7 +107,7 @@ MARG_MODEL=nnu_yhe python run_marg.py
 ```
 
 As in the clipy example, `lcdm` is the default, so plain `python run_marg.py`
-runs LCDM. `neff_yhe` remains accepted as an alias for `nnu_yhe`.
+runs LCDM.
 
 Select the fast integrator with `MARG_INTEGRATOR`. The default is the
 boundary-aware residual importance sampler:

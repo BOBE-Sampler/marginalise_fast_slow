@@ -52,11 +52,7 @@ def load_reference_samples(config):
         names=names,
         labels=labels,
         ranges=ranges,
-        label=getattr(
-            config,
-            "REFERENCE_LABEL",
-            "Planck TTTEEE+lowT+lowE reference",
-        ),
+        label=config.REFERENCE_LABEL,
         sampler="mcmc",
     )
 
@@ -90,8 +86,6 @@ class ClipyPlanckModel:
         # Foreground and calibration priors belong to the joint likelihood and
         # must be counted once, not once per clik component.
         self.likelihoods["highl"].set_priors(extra_priors, std=True)
-        # Retain the old attribute for callers that inspect the high-ell object.
-        self.likelihood = self.likelihoods["highl"]
         # Cobaya model supplying the CMB theory (CAMB) and the clik objects. It
         # includes the Planck likelihoods, so ``evaluate`` also computes plik,
         # but its value is used only for the theory-failure guard.
@@ -366,8 +360,8 @@ class ClipyPlanckModel:
 def load_preconditioner(config):
     """Load the configured LCDM Gaussian, or select local-Hessian fallback."""
 
-    covmat = getattr(config, "PRECONDITIONER_COVMAT", None)
-    chain_root = getattr(config, "PRECONDITIONER_CHAIN_ROOT", None)
+    covmat = config.PRECONDITIONER_COVMAT
+    chain_root = config.PRECONDITIONER_CHAIN_ROOT
     if not covmat or not chain_root or not os.path.isfile(covmat):
         print("clipy LCDM covariance unavailable; using local-Hessian scaling")
         return None
@@ -375,12 +369,11 @@ def load_preconditioner(config):
     # PRECONDITIONER_SLOW (the LCDM slow names). For an extended model this leaves
     # out the extra slow params; optimizer_coordinates then ignores them. It
     # defaults to config.SLOW, which equals the LCDM slow names for the LCDM model.
-    precond_slow = getattr(config, "PRECONDITIONER_SLOW", config.SLOW)
     try:
         preconditioner = load_gaussian_from_covmat(
             covmat,
             chain_root,
-            precond_slow,
+            config.PRECONDITIONER_SLOW,
             config.FAST,
             rename=config.RENAME,
             ignore_rows=config.REFERENCE_IGNORE_ROWS,

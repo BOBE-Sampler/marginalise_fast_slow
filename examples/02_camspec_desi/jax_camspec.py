@@ -242,8 +242,8 @@ class JaxCamSpecModel:
 def load_preconditioner(config):
     """Load the configured LCDM Gaussian, or select local-Hessian fallback."""
 
-    covmat = getattr(config, "PRECONDITIONER_COVMAT", None)
-    chain_root = getattr(config, "PRECONDITIONER_CHAIN_ROOT", None)
+    covmat = config.PRECONDITIONER_COVMAT
+    chain_root = config.PRECONDITIONER_CHAIN_ROOT
     if not covmat or not chain_root or not os.path.isfile(covmat):
         print("CamSpec LCDM covariance unavailable; using local-Hessian scaling")
         return None

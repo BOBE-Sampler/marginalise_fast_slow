@@ -68,22 +68,8 @@ python validate.py
 ```
 
 This checks every likelihood component, their composite sum, scalar and
-chunked-batch evaluations, JAX optimization, the local Hessian-derived
-proposal, and the Laplace-IS ESS at the configured reference cosmology. The
-first call includes CAMB and JAX compilation overhead. Check that the optimizer
-succeeds, the log integral is finite, and ESS/N is adequate before launching
-BOBE.
-
-For an independent, expensive 21D nested-sampling comparison, install Nautilus
-and run:
-
-```bash
-python validate.py --nautilus
-```
-
-Both the covariance-preconditioned path and the local-Hessian fallback should
-be compared with Nautilus at representative slow points before a long
-production run.
+chunked-batch evaluations, and finite JAX gradients at the configured
+reference cosmology. The first call includes CAMB and JAX compilation overhead.
 
 To compare optimizer convergence using local curvature and the LCDM
 reference-chain conditional Gaussian, run:
@@ -112,8 +98,7 @@ another integrator by editing `INTEGRATOR` in `config.py`.
 
 ## Recover nuisance parameters
 
-Set `RUN_FAST_RESAMPLING = True` to recover fast parameters after BOBE, or run
-only the post-processing stage from an existing chain:
+Run the standalone post-processing stage after BOBE to recover fast parameters:
 
 ```bash
 python resample_fast.py

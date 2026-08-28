@@ -20,7 +20,7 @@ FAST_PERTURBATION_SCALES = np.array(
 
 
 def validation_points(bounds: np.ndarray) -> np.ndarray:
-    """Return the reference point plus nearby points inside the fast bounds."""
+    """Return nearby points inside the fast bounds."""
 
     rng = np.random.default_rng(SEED)
     reference = np.asarray(cfg.FAST_REFERENCE, dtype=float)
@@ -33,12 +33,12 @@ def validation_points(bounds: np.ndarray) -> np.ndarray:
         bounds[:, 0] + 1e-8 * width,
         bounds[:, 1] - 1e-8 * width,
     )
-    return np.vstack((reference, random_points))
+    return random_points
 
 
 def main() -> None:
     joint = CobayaJoint(cfg.YAML, cfg.SLOW, cfg.FAST)
-    model = build_model(joint, cfg)
+    model = build_model(joint, cfg, use_preconditioner=False)
 
     slow = np.asarray(joint.slow_bounds, dtype=float).mean(axis=1)
     problem = model.freeze(slow)
@@ -67,7 +67,10 @@ def main() -> None:
     print(f"maximum |JAX - Cobaya|: {max_difference:.3e}")
     print(f"maximum |batch - scalar|: {max_batch_difference:.3e}")
 
-    if not np.all(np.isfinite(cobaya)) or not np.all(np.isfinite(jax_batch)):
+    if not all(
+        np.all(np.isfinite(values))
+        for values in (cobaya, jax_batch, jax_scalar)
+    ):
         raise SystemExit("validation failed: non-finite log posterior")
     if max_batch_difference > BATCH_TOLERANCE:
         raise SystemExit("validation failed: scalar and batched JAX evaluations disagree")

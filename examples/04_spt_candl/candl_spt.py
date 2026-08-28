@@ -57,13 +57,13 @@ def resolve_logz_offset(config, primary_likelihood):
     """
 
     setting = str(config.LOGZ_OFFSET_SETTING).strip().lower()
-    if setting in ("0", "0.0", "none", "off", "raw", "legacy"):
+    if setting == "raw":
         return 0.0, {
             "mode": "raw",
             "log_fast_prior_volume": 0.0,
             "tau_measure_correction": 0.0,
         }
-    if setting not in ("auto", "", "prior", "normalise", "normalize"):
+    if setting != "auto":
         return float(setting), {
             "mode": "explicit",
             "log_fast_prior_volume": np.nan,
@@ -255,8 +255,8 @@ def _reference_arrays(
 def load_reference_samples(config):
     """Load the released SPT-lite + MUSE chain used for slow-space plots."""
 
-    root = getattr(config, "REFERENCE_CHAIN_ROOT", None)
-    if root is None or not os.path.isfile(f"{root}.1.txt"):
+    root = config.REFERENCE_CHAIN_ROOT
+    if not os.path.isfile(f"{root}.1.txt"):
         return None
 
     from getdist import loadMCSamples
@@ -281,7 +281,7 @@ def load_reference_samples(config):
 def load_preconditioner(config):
     """Load a nuisance optimizer covariance from the existing full chain."""
 
-    path = getattr(config, "PRECONDITIONER_NPZ", None)
+    path = config.PRECONDITIONER_NPZ
     slow_names = tuple(config.PRECONDITIONER_SLOW)
     names = slow_names + tuple(config.FAST)
     arrays = _reference_arrays(

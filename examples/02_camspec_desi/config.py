@@ -27,16 +27,12 @@ FAST_REFERENCE = (
     1.0,
 )
 
-BOX_PROBABILITY_DRAWS = 131_072
 INTEGRATOR = BoundedLaplaceISIntegrator(
     n_residual_draws=4096,
-    box_probability_draws=BOX_PROBABILITY_DRAWS,
     seed=42,
-    use_common_randoms=True,
     maxiter=2000,
     ftol=1e-13,
     gtol=1e-10,
-    coordinate_scale=True,
 )
 FAST_BATCH_SIZE = 256
 
@@ -47,17 +43,14 @@ MCMC_IGNORE_ROWS = 0.3
 PRECONDITIONER_CHAIN_ROOT = MCMC_CHAIN_ROOT
 PRECONDITIONER_COVMAT = f"{MCMC_CHAIN_ROOT}.covmat"
 
-# Optional post-processing stage that reconstructs weighted slow+fast draws.
-RUN_FAST_RESAMPLING = True
+# Standalone post-processing configuration for ``resample_fast.py``.
 RESAMPLING_INTEGRATOR = BoundedLaplaceISIntegrator(
     n_residual_draws=1024,
-    box_probability_draws=BOX_PROBABILITY_DRAWS,
     seed=123,
     use_common_randoms=False,
     maxiter=2000,
     ftol=1e-13,
     gtol=1e-10,
-    coordinate_scale=True,
 )
 N_RESAMPLED_SLOW = 256
 MIN_CONDITIONAL_ESS = 1.0

@@ -164,8 +164,8 @@ EXTRA_PRIORS[("ksz_norm", "A_sz")] = ("linear combination", [1.0, 1.6], 9.5, 9.0
 # normalised, the clik folds in the bare -0.5 z^2, both truncate at the same box).
 # The joint SZ prior (unnormalised both sides) and the slow prior (normalised both
 # sides) cancel. Matches the standard Planck Cobaya priors; verified against
-# Cobaya+PolyChord on a reduced subset to ~1 sigma. Override with MARG_LOGZ_OFFSET:
-# "auto" (default) = -Delta, "0"/"none"/"raw" = legacy unnormalised, or a float.
+# Cobaya+PolyChord on a reduced subset to ~1 sigma. Override with
+# MARG_LOGZ_OFFSET: "auto" (default) = -Delta, "raw" = no offset, or a float.
 _gaussian_fast_sigma = {
     name: float(value[1])
     for name, value in EXTRA_PRIORS.items()
@@ -181,9 +181,9 @@ LOG_FAST_PRIOR_VOLUME = float(
     )
 )
 _logz_offset_env = os.environ.get("MARG_LOGZ_OFFSET", "auto").strip().lower()
-if _logz_offset_env in ("auto", "", "prior", "normalise", "normalize"):
+if _logz_offset_env == "auto":
     LOGZ_OFFSET = -LOG_FAST_PRIOR_VOLUME
-elif _logz_offset_env in ("0", "0.0", "none", "off", "raw", "legacy"):
+elif _logz_offset_env == "raw":
     LOGZ_OFFSET = 0.0
 else:
     LOGZ_OFFSET = float(_logz_offset_env)
@@ -247,14 +247,10 @@ _FIT_KWARGS = dict(
     hessian_relative_floor=1.0e-4,
     ftol=1.0e-12,
     gtol=1.0e-7,
-    coordinate_scale=True,
 )
-# Number of cheap Gaussian draws for the box-probability correction used by the
-# boundary-aware integrators (no true-target evaluations are involved).
-BOX_PROBABILITY_DRAWS = 131_072
 
 
-def _build_integrator(kind: str, *, seed: int, use_common_randoms: bool):
+def _build_integrator(kind: str, *, seed: int):
     """Construct the fast-space integrator selected by ``MARG_INTEGRATOR``.
 
     ``bounded_laplace`` is the boundary-aware Laplace method (a cheap Gaussian
@@ -265,9 +261,7 @@ def _build_integrator(kind: str, *, seed: int, use_common_randoms: bool):
 
     if kind == "bounded_laplace":
         return BoundedLaplaceIntegrator(
-            box_probability_draws=BOX_PROBABILITY_DRAWS,
             seed=seed,
-            use_common_randoms=use_common_randoms,
             **_FIT_KWARGS,
         )
     if kind == "bounded_laplace_is":
@@ -277,12 +271,10 @@ def _build_integrator(kind: str, *, seed: int, use_common_randoms: bool):
         # ratio = multiplier * box_probability) lets the rejection sampler fill
         # draws at tight-box points instead of falling back to bounded Laplace.
         return BoundedLaplaceISIntegrator(
-            box_probability_draws=BOX_PROBABILITY_DRAWS,
             n_residual_draws=2_048,
             max_candidate_multiplier=2_000.0,
             seed=seed,
             residual_seed=seed,
-            use_common_randoms=use_common_randoms,
             **_FIT_KWARGS,
         )
     raise ValueError(
@@ -294,15 +286,12 @@ def _build_integrator(kind: str, *, seed: int, use_common_randoms: bool):
 # Select the fast-space integrator with the MARG_INTEGRATOR environment
 # variable (default: bounded_laplace_is).
 INTEGRATOR_KIND = os.environ.get("MARG_INTEGRATOR", "bounded_laplace_is")
-INTEGRATOR = _build_integrator(
-    INTEGRATOR_KIND, seed=42, use_common_randoms=True
-)
+INTEGRATOR = _build_integrator(INTEGRATOR_KIND, seed=42)
 
 # The run name carries the model tag, so each model writes to a separate file.
 NAME = f"clipy_plik_ttteee_lowl_{_MODEL['tag']}_{INTEGRATOR.method}"
 RESULTS_DIR = os.path.join(HERE, "results")
 
-RUN_FAST_RESAMPLING = False
 # Recovery uses the bounded-Laplace importance sampler: its residual weights
 # (logp_true - log_quadratic) are exactly the importance weights recovery needs,
 # and its non-inflated proposal keeps more mass in the box at near-boundary MAPs.
@@ -315,16 +304,10 @@ RESAMPLING_INTEGRATOR = BoundedLaplaceISIntegrator(
     # filling depends on max_candidate_multiplier * box_probability, not this count.
     n_residual_draws=512,
     max_candidate_multiplier=2_000.0,
-    box_probability_draws=BOX_PROBABILITY_DRAWS,
     seed=123,
     residual_seed=123,
     use_common_randoms=False,
-    maxiter=2_000,
-    hessian_floor=1.0e-4,
-    hessian_relative_floor=1.0e-4,
-    ftol=1.0e-12,
-    gtol=1.0e-7,
-    coordinate_scale=True,
+    **_FIT_KWARGS,
 )
 N_RESAMPLED_SLOW = 256
 # Hard floor on the conditional ESS, scaled with n_residual_draws so the ESS/N
