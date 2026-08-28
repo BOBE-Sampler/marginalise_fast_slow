@@ -6,6 +6,8 @@ import numpy as np
 import pytest
 
 from marg_fast_slow import (
+    BoundedLaplaceISIntegrator,
+    BoundedLaplaceIntegrator,
     FastProblem,
     GridIntegrator,
     IntegrationFailure,
@@ -15,6 +17,32 @@ from marg_fast_slow import (
     VegasIntegrator,
 )
 from marg_fast_slow.optimization import fit_laplace
+
+
+def gaussian_problem(mean, precision, bounds, *, reference=None):
+    mean = jnp.asarray(mean)
+    precision = jnp.asarray(precision)
+
+    def log_density(x):
+        delta = jnp.asarray(x) - mean
+        return -0.5 * delta @ precision @ delta
+
+    return FastProblem(
+        names=[f"f{i}" for i in range(len(mean))],
+        log_density=log_density,
+        bounds=jnp.asarray(bounds),
+        reference=None if reference is None else jnp.asarray(reference),
+    )
+
+
+def gaussian_box_logz(precision, box_probability):
+    dimension = len(precision)
+    _, logdet_precision = np.linalg.slogdet(np.asarray(precision))
+    return (
+        0.5 * dimension * math.log(2.0 * math.pi)
+        - 0.5 * logdet_precision
+        + math.log(box_probability)
+    )
 
 
 def test_truncated_gaussian_grid_and_is_match_reference():
@@ -35,6 +63,101 @@ def test_truncated_gaussian_grid_and_is_match_reference():
     assert abs(laplace_is.logz - exact) < 5e-2
     assert laplace_is.diagnostics["proposal_method"] == "bounded_quadratic"
     assert laplace_is.diagnostics["in_box_fraction"] == 1.0
+
+
+def test_bounded_laplace_matches_boundary_gaussian():
+    mean = -1.0
+    sigma = 0.5
+    lo, hi = 0.0, 5.0
+    precision = [[1.0 / sigma**2]]
+    box_probability = 0.5 * (
+        math.erf((hi - mean) / (sigma * math.sqrt(2.0)))
+        - math.erf((lo - mean) / (sigma * math.sqrt(2.0)))
+    )
+    exact = gaussian_box_logz(precision, box_probability)
+    problem = gaussian_problem(
+        [mean], precision, [[lo, hi]], reference=[0.5]
+    )
+
+    bounded = BoundedLaplaceIntegrator(
+        box_probability_draws=500_000
+    ).integrate(problem)
+    ordinary = LaplaceIntegrator().integrate(problem)
+
+    assert bounded.logz == pytest.approx(exact, abs=3.0e-2)
+    assert abs(ordinary.logz - exact) > 1.5
+    assert bounded.diagnostics["shifted_mean_outside_box"] is True
+
+
+def test_bounded_laplace_is_is_exact_for_gaussian_target():
+    mean = 0.1
+    sigma = 0.8
+    lo, hi = -1.0, 1.1
+    precision = [[1.0 / sigma**2]]
+    box_probability = 0.5 * (
+        math.erf((hi - mean) / (sigma * math.sqrt(2.0)))
+        - math.erf((lo - mean) / (sigma * math.sqrt(2.0)))
+    )
+    problem = gaussian_problem([mean], precision, [[lo, hi]])
+    result = BoundedLaplaceISIntegrator(
+        box_probability_draws=200_000,
+        n_residual_draws=256,
+    ).integrate(problem)
+
+    assert result.diagnostics["residual_log_mean"] == pytest.approx(
+        0.0, abs=1.0e-6
+    )
+    assert result.logz == pytest.approx(
+        gaussian_box_logz(precision, box_probability), abs=1.5e-2
+    )
+
+
+def test_bounded_laplace_is_improves_non_gaussian_target():
+    def log_density(x):
+        return -0.5 * x[0] ** 2 - 0.35 * x[0] ** 4
+
+    problem = FastProblem(
+        names=["x"],
+        log_density=log_density,
+        bounds=jnp.array([[-3.0, 3.0]]),
+        reference=jnp.zeros(1),
+    )
+    reference = GridIntegrator(n_nodes=513).integrate(problem).logz
+    bounded = BoundedLaplaceIntegrator(
+        box_probability_draws=200_000
+    ).integrate(problem)
+    corrected = BoundedLaplaceISIntegrator(
+        box_probability_draws=200_000,
+        n_residual_draws=512,
+    ).integrate(problem)
+
+    assert abs(corrected.logz - reference) < abs(bounded.logz - reference)
+    assert corrected.logz == pytest.approx(reference, abs=6.0e-2)
+
+
+def test_bounded_laplace_is_falls_back_when_rejection_budget_is_exhausted():
+    problem = gaussian_problem([0.0], [[1.0]], [[-0.6, 0.6]])
+    bounded = BoundedLaplaceIntegrator(
+        box_probability_draws=200_000
+    ).integrate(problem)
+    corrected = BoundedLaplaceISIntegrator(
+        box_probability_draws=200_000,
+        n_residual_draws=256,
+        max_candidate_multiplier=1.0,
+    ).integrate(problem)
+
+    assert corrected.diagnostics["residual_correction_applied"] is False
+    assert corrected.logz == pytest.approx(bounded.logz, abs=1.0e-9)
+
+
+@pytest.mark.parametrize(
+    "integrator", [BoundedLaplaceIntegrator(), BoundedLaplaceISIntegrator()]
+)
+def test_bounded_laplace_integrators_require_bounds(integrator):
+    problem = FastProblem(names=["x"], log_density=lambda x: -0.5 * x[0] ** 2)
+
+    with pytest.raises(ValueError, match="requires finite bounds"):
+        integrator.integrate(problem)
 
 
 def test_bounded_quadratic_has_constant_weights_for_boundary_gaussian():
@@ -72,7 +195,11 @@ def test_bounded_quadratic_has_constant_weights_for_boundary_gaussian():
     assert np.all(np.asarray(result.samples) <= 4.0)
 
 
-def test_bounded_quadratic_reuses_common_random_panels():
+@pytest.mark.parametrize(
+    ("use_common_randoms", "reuses_panel"),
+    [(True, True), (False, False)],
+)
+def test_laplace_is_random_panel_state(use_common_randoms, reuses_panel):
     problem = FastProblem(
         names=["x"],
         log_density=lambda x: -0.5 * x[0] ** 2,
@@ -85,17 +212,14 @@ def test_bounded_quadratic_reuses_common_random_panels():
         proposal_method="bounded_quadratic",
         box_probability_draws=4096,
         box_probability_replicates=4,
+        use_common_randoms=use_common_randoms,
     )
     first = integrator.integrate(problem)
     second = integrator.integrate(problem, state=first.state)
+    repeated = integrator.integrate(problem)
 
-    np.testing.assert_allclose(first.samples, second.samples)
-    np.testing.assert_allclose(first.log_weights, second.log_weights)
-    assert first.logz == second.logz
-    assert (
-        first.diagnostics["box_log_probability"]
-        == second.diagnostics["box_log_probability"]
-    )
+    assert np.array_equal(first.samples, second.samples) is reuses_panel
+    np.testing.assert_array_equal(first.samples, repeated.samples)
 
 
 def test_bounded_quadratic_configuration_validation():
@@ -269,30 +393,9 @@ def test_laplace_is_uses_power_of_two_target_batch_shape():
     assert result.diagnostics["target_batch_padded"] == 24
 
 
-def test_laplace_is_proposal_std_scale_semantics():
-    integrator = LaplaceISIntegrator(
-        n_draws=16,
-        proposal_std_scale=2.0,
-    )
-
-    assert integrator.proposal_std_scale == 2.0
+def test_laplace_is_rejects_nonpositive_proposal_scale():
     with pytest.raises(ValueError, match="proposal_std_scale"):
         LaplaceISIntegrator(proposal_std_scale=0.0)
-
-
-def test_laplace_integrators_fail_loudly_without_jax_x64():
-    problem = FastProblem(
-        names=["x"],
-        log_density=lambda x: -0.5 * x[0] ** 2,
-        reference=np.array([0.0]),
-    )
-    jax.config.update("jax_enable_x64", False)
-    try:
-        with pytest.raises(IntegrationFailure) as caught:
-            LaplaceIntegrator().integrate(problem)
-        assert caught.value.reason == "jax_x64_disabled"
-    finally:
-        jax.config.update("jax_enable_x64", True)
 
 
 def test_laplace_is_improves_skewed_one_dimensional_integral():

@@ -53,16 +53,6 @@ def test_gaussian_integrators_agree_with_analytic_reference():
     assert abs(laplace_is - exact) < 5e-3
 
 
-def test_laplace_is_reuses_common_random_numbers():
-    problem = make_model().freeze(np.array([0.35]))
-    integrator = LaplaceISIntegrator(n_draws=512, seed=123)
-    first = integrator.integrate(problem)
-    second = integrator.integrate(problem, state=first.state)
-
-    np.testing.assert_allclose(first.samples, second.samples)
-    assert first.logz == second.logz
-
-
 def test_marginal_likelihood_records_laplace_is_diagnostics(tmp_path):
     path = tmp_path / "diagnostics.jsonl"
     recorder = IntegratorDiagnosticRecorder(path)
@@ -91,13 +81,6 @@ def test_marginal_likelihood_records_laplace_is_diagnostics(tmp_path):
     assert "fast_mode_f0" in records[0]
     assert "fast_mode_f1" in records[0]
     assert "log_weights" not in records[0]
-
-
-def test_laplace_optimizer_records_configured_history_size():
-    problem = make_model().freeze(np.array([0.35]))
-    result = LaplaceIntegrator(maxcor=2).integrate(problem)
-
-    assert result.diagnostics["optimizer_maxcor"] == 2
 
 
 def test_gaussian_optimizer_coordinates_support_extensions_and_bounds():

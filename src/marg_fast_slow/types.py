@@ -57,7 +57,8 @@ class FastProblem:
         if self.reference is None:
             reference = bounds_midpoint(bounds) if bounds is not None else jnp.zeros(len(self.names))
         else:
-            reference = jnp.asarray(self.reference, dtype=jnp.float64)
+            reference = self.reference
+        reference = jnp.asarray(reference, dtype=jnp.float64)
         if reference.shape != (len(self.names),):
             raise ValueError("reference must have shape (n_fast,)")
         object.__setattr__(self, "reference", reference)
@@ -84,39 +85,29 @@ class FastProblem:
         if xs.ndim != 2 or xs.shape[1] != self.dim:
             raise ValueError("xs must have shape (n_points, n_fast)")
         if self.batch_log_density is not None:
-            return jnp.asarray(self.batch_log_density(xs), dtype=jnp.float64)
-        try:
-            return jnp.asarray(
-                jax.vmap(self.log_density)(xs),
-                dtype=jnp.float64,
-            )
-        except Exception:
-            return jnp.array(
-                [self.evaluate(x) for x in xs],
-                dtype=jnp.float64,
-            )
+            values = self.batch_log_density(xs)
+        else:
+            try:
+                values = jax.vmap(self.log_density)(xs)
+            except Exception:
+                values = [self.evaluate(x) for x in xs]
+        return jnp.asarray(values, dtype=jnp.float64)
 
     def gradient_at(self, x: Array):
+        x = jnp.asarray(x, dtype=jnp.float64)
         if self.gradient is not None:
-            return jnp.asarray(
-                self.gradient(jnp.asarray(x, dtype=jnp.float64)),
-                dtype=jnp.float64,
-            )
-        return jnp.asarray(
-            jax.grad(self.log_density)(jnp.asarray(x, dtype=jnp.float64)),
-            dtype=jnp.float64,
-        )
+            gradient = self.gradient(x)
+        else:
+            gradient = jax.grad(self.log_density)(x)
+        return jnp.asarray(gradient, dtype=jnp.float64)
 
     def hessian_at(self, x: Array):
+        x = jnp.asarray(x, dtype=jnp.float64)
         if self.hessian is not None:
-            return jnp.asarray(
-                self.hessian(jnp.asarray(x, dtype=jnp.float64)),
-                dtype=jnp.float64,
-            )
-        return jnp.asarray(
-            jax.hessian(self.log_density)(jnp.asarray(x, dtype=jnp.float64)),
-            dtype=jnp.float64,
-        )
+            hessian = self.hessian(x)
+        else:
+            hessian = jax.hessian(self.log_density)(x)
+        return jnp.asarray(hessian, dtype=jnp.float64)
 
 
 class FastSlowModel(Protocol):
@@ -134,9 +125,7 @@ class IntegratorState:
     """Warm-start state shared between neighbouring slow points."""
 
     mode: Array | None = None
-    covariance: Array | None = None
     random_key: Any | None = None
-    draws: Array | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
 

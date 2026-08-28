@@ -126,9 +126,7 @@ class VegasIntegrator(FastIntegrator):
 
         next_state = IntegratorState(
             mode=fit.mode,
-            covariance=fit.covariance,
             random_key=state.random_key if state is not None else None,
-            draws=state.draws if state is not None else None,
             metadata=dict(state.metadata) if state is not None else {},
         )
         diagnostics = fit.diagnostics | {

@@ -24,12 +24,9 @@ class MapFit:
     mode: np.ndarray
     logp: float
     gradient: np.ndarray
-    hessian: np.ndarray
     precision: np.ndarray
     covariance: np.ndarray
     coordinate_scale: np.ndarray
-    success: bool
-    message: str
     nfev: int | None = None
     diagnostics: dict[str, Any] = field(default_factory=dict)
 
@@ -274,21 +271,6 @@ def kkt_diagnostics(
     }
 
 
-def scaled_projected_gradient_norm(problem: FastProblem, mode, scale) -> float:
-    """Return the inf-norm of the coordinate-scaled gradient at ``mode``.
-
-    The function projects out the gradient components that push against an
-    active bound. This gives the optimality metric that L-BFGS-B uses. At a true
-    MAP the norm is near zero. A warm start can leave the optimizer at a point
-    that is not a mode. This occurs when the penalty barrier blocks the first
-    step: L-BFGS-B then exits after about one iteration by the relative-reduction
-    test, but still reports success. At such a point the norm is large. The
-    function returns ``inf`` when the gradient is not available or not finite.
-    """
-
-    return float(kkt_diagnostics(problem, mode, scale)["max_kkt_violation"])
-
-
 def fit_laplace(
     problem: FastProblem,
     initial=None,
@@ -337,7 +319,7 @@ def fit_laplace(
             getattr(opt, "coordinate_scale", np.ones(problem.dim))
         )
         if (
-            scaled_projected_gradient_norm(problem, mode, scale_used)
+            kkt_diagnostics(problem, mode, scale_used)["max_kkt_violation"]
             > warm_restart_pgtol
         ):
             cold_mode, cold_logp, cold_opt = find_map(
@@ -414,12 +396,9 @@ def fit_laplace(
         mode=mode,
         logp=logp,
         gradient=gradient,
-        hessian=neg_hessian,
         precision=precision,
         covariance=covariance,
         coordinate_scale=scale,
-        success=bool(getattr(opt, "success", False)),
-        message=str(getattr(opt, "message", "")),
         nfev=getattr(opt, "nfev", None),
         diagnostics=diagnostics,
     )

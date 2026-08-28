@@ -46,13 +46,11 @@ class QuadraticProposal:
     log_unbounded_normalizer: float
 
     def log_quadratic(self, points):
-        points = jnp.atleast_2d(jnp.asarray(points, dtype=jnp.float64))
-        delta = points - jnp.asarray(self.reference, dtype=jnp.float64)
-        gradient = jnp.asarray(self.gradient, dtype=jnp.float64)
-        precision = jnp.asarray(self.precision, dtype=jnp.float64)
-        linear = delta @ gradient
-        quadratic = jnp.einsum("ni,ij,nj->n", delta, precision, delta)
-        return jnp.float64(self.logp_reference) + linear - 0.5 * quadratic
+        points = jnp.atleast_2d(points)
+        delta = points - self.reference
+        linear = delta @ self.gradient
+        quadratic = jnp.einsum("ni,ij,nj->n", delta, self.precision, delta)
+        return self.logp_reference + linear - 0.5 * quadratic
 
 
 def _fixed_box_normals(
@@ -72,9 +70,7 @@ def _fixed_box_normals(
     panel = metadata.get("box_standard_normals")
     if panel is not None and tuple(jnp.shape(panel)) == shape:
         return panel
-    panel = jax.random.normal(
-        jax.random.PRNGKey(seed), shape, dtype=jnp.float64
-    )
+    panel = jax.random.normal(jax.random.PRNGKey(seed), shape)
     metadata["box_standard_normals"] = panel
     return panel
 
@@ -170,7 +166,6 @@ class LaplaceIntegrator(FastIntegrator):
         problem: FastProblem,
         state: IntegratorState | None = None,
     ) -> MarginalResult:
-        self._require_x64()
         fit = self._fit(problem, state)
         return self._result_from_fit(problem, fit, state)
 
@@ -211,9 +206,7 @@ class LaplaceIntegrator(FastIntegrator):
         )
         next_state = IntegratorState(
             mode=fit.mode,
-            covariance=fit.covariance,
             random_key=state.random_key if state is not None else None,
-            draws=state.draws if state is not None else None,
             metadata=dict(state.metadata) if state is not None else {},
         )
         return MarginalResult(
@@ -225,15 +218,6 @@ class LaplaceIntegrator(FastIntegrator):
             covariance=fit.covariance,
         )
 
-    @staticmethod
-    def _require_x64() -> None:
-        if not bool(jax.config.jax_enable_x64):
-            raise IntegrationFailure(
-                "Laplace integration requires JAX 64-bit arithmetic, but x64 "
-                "was disabled after marg_fast_slow initialized it.",
-                reason="jax_x64_disabled",
-            )
-
 
 @dataclass(slots=True)
 class _BoundedLaplaceCore:
@@ -243,7 +227,6 @@ class _BoundedLaplaceCore:
     mode: object
     gradient: object
     precision: object
-    chol_precision: object
     shifted_mean: object
     quadratic_shift: float
     logdet_precision: float
@@ -261,13 +244,11 @@ class _BoundedLaplaceCore:
     def log_quadratic(self, points):
         """Local quadratic ``l_Q(f)`` using the same regularised precision."""
 
-        points = jnp.atleast_2d(jnp.asarray(points, dtype=jnp.float64))
-        delta = points - jnp.asarray(self.mode, dtype=jnp.float64)
-        gradient = jnp.asarray(self.gradient, dtype=jnp.float64)
-        precision = jnp.asarray(self.precision, dtype=jnp.float64)
-        linear = delta @ gradient
-        quadratic = jnp.einsum("ni,ij,nj->n", delta, precision, delta)
-        return jnp.float64(self.fit.logp) + linear - 0.5 * quadratic
+        points = jnp.atleast_2d(points)
+        delta = points - self.mode
+        linear = delta @ self.gradient
+        quadratic = jnp.einsum("ni,ij,nj->n", delta, self.precision, delta)
+        return self.fit.logp + linear - 0.5 * quadratic
 
 
 class BoundedLaplaceIntegrator(LaplaceIntegrator):
@@ -370,12 +351,12 @@ class BoundedLaplaceIntegrator(LaplaceIntegrator):
         fit = self._fit(problem, state)
         t_fit = time.perf_counter()
 
-        mode = jnp.asarray(fit.mode, dtype=jnp.float64)
-        gradient = jnp.asarray(fit.gradient, dtype=jnp.float64)
+        mode = jnp.asarray(fit.mode)
+        gradient = jnp.asarray(fit.gradient)
         # ``H`` is the regularised, positive-definite proposal precision; its
         # exact inverse is ``fit.covariance``.  Use this single matrix for the
         # mean shift, the determinant, and the box-probability sampling.
-        raw_precision = jnp.asarray(fit.precision, dtype=jnp.float64)
+        raw_precision = jnp.asarray(fit.precision)
         symmetry_mismatch = float(
             jnp.max(jnp.abs(raw_precision - raw_precision.T))
         )
@@ -460,7 +441,6 @@ class BoundedLaplaceIntegrator(LaplaceIntegrator):
             mode=mode,
             gradient=gradient,
             precision=H,
-            chol_precision=chol_h,
             shifted_mean=shifted_mean,
             quadratic_shift=quadratic_shift,
             logdet_precision=logdet_h,
@@ -507,16 +487,13 @@ class BoundedLaplaceIntegrator(LaplaceIntegrator):
         problem: FastProblem,
         state: IntegratorState | None = None,
     ) -> MarginalResult:
-        self._require_x64()
         if problem.bounds is None:
             raise ValueError("BoundedLaplaceIntegrator requires finite bounds")
 
         core = self._bounded_core(problem, state)
         next_state = IntegratorState(
             mode=core.mode,
-            covariance=jnp.asarray(core.fit.covariance, dtype=jnp.float64),
             random_key=core.box_key,
-            draws=None,
             metadata=core.metadata,
         )
         diagnostics = self._core_diagnostics(core)
@@ -533,7 +510,7 @@ class BoundedLaplaceIntegrator(LaplaceIntegrator):
             diagnostics=diagnostics,
             state=next_state,
             mode=core.mode,
-            covariance=jnp.asarray(core.fit.covariance, dtype=jnp.float64),
+            covariance=core.fit.covariance,
         )
 
 
@@ -628,7 +605,6 @@ class BoundedLaplaceISIntegrator(BoundedLaplaceIntegrator):
         problem: FastProblem,
         state: IntegratorState | None = None,
     ) -> MarginalResult:
-        self._require_x64()
         if problem.bounds is None:
             raise ValueError(
                 "BoundedLaplaceISIntegrator requires finite bounds"
@@ -640,7 +616,7 @@ class BoundedLaplaceISIntegrator(BoundedLaplaceIntegrator):
         residual_key = jax.random.fold_in(core.box_key, self.residual_seed + 1)
         proposal = GaussianProposal(
             core.shifted_mean,
-            jnp.asarray(core.fit.covariance, dtype=jnp.float64),
+            core.fit.covariance,
         )
         t_res0 = time.perf_counter()
         samples, n_candidates = _rejection_sample_truncated(
@@ -668,9 +644,7 @@ class BoundedLaplaceISIntegrator(BoundedLaplaceIntegrator):
         residual_log_weights = None
 
         if applied:
-            logp_true = jnp.asarray(
-                problem.evaluate_batch(samples), dtype=jnp.float64
-            )
+            logp_true = problem.evaluate_batch(samples)
             if logp_true.shape != (self.n_residual_draws,):
                 raise IntegrationFailure(
                     "Batch target returned an incompatible shape: "
@@ -698,11 +672,11 @@ class BoundedLaplaceISIntegrator(BoundedLaplaceIntegrator):
                     jnp.exp(residual_log_weights - max_w),
                     0.0,
                 )
-                mean_shifted = jnp.mean(shifted, dtype=jnp.float64)
+                mean_shifted = jnp.mean(shifted)
                 residual_log_mean = float(max_w + jnp.log(mean_shifted))
                 residual_err = float(
                     jnp.std(shifted, ddof=1)
-                    / jnp.sqrt(jnp.float64(self.n_residual_draws))
+                    / jnp.sqrt(self.n_residual_draws)
                     / mean_shifted
                     if self.n_residual_draws > 1
                     else 0.0
@@ -721,9 +695,7 @@ class BoundedLaplaceISIntegrator(BoundedLaplaceIntegrator):
 
         next_state = IntegratorState(
             mode=core.mode,
-            covariance=jnp.asarray(core.fit.covariance, dtype=jnp.float64),
             random_key=core.box_key,
-            draws=samples,
             metadata=core.metadata,
         )
         diagnostics.update(
@@ -759,7 +731,7 @@ class BoundedLaplaceISIntegrator(BoundedLaplaceIntegrator):
             diagnostics=diagnostics,
             state=next_state,
             mode=core.mode,
-            covariance=jnp.asarray(core.fit.covariance, dtype=jnp.float64),
+            covariance=core.fit.covariance,
             samples=samples,
             log_weights=residual_log_weights,
         )
@@ -863,9 +835,9 @@ class LaplaceISIntegrator(LaplaceIntegrator):
         state: IntegratorState | None,
     ) -> MarginalResult:
         laplace_result = super().integrate(problem, state=state)
-        mode = jnp.asarray(laplace_result.mode, dtype=jnp.float64)
+        mode = jnp.asarray(laplace_result.mode)
         covariance = (
-            jnp.asarray(laplace_result.covariance, dtype=jnp.float64)
+            jnp.asarray(laplace_result.covariance)
             * self.proposal_std_scale**2
         )
         proposal = GaussianProposal(mode, covariance)
@@ -909,7 +881,7 @@ class LaplaceISIntegrator(LaplaceIntegrator):
         inside_indices = np.flatnonzero(np.asarray(inside, dtype=bool))
         n_inside = len(inside_indices)
         target_batch_size = 0
-        logp = jnp.full(self.n_draws, -jnp.inf, dtype=jnp.float64)
+        logp = jnp.full(self.n_draws, -jnp.inf)
         if n_inside:
             target_batch_size = 1 << (n_inside - 1).bit_length()
             evaluation_samples = (
@@ -920,10 +892,7 @@ class LaplaceISIntegrator(LaplaceIntegrator):
                 .at[:n_inside]
                 .set(samples[inside_indices])
             )
-            evaluated_logp = jnp.asarray(
-                problem.evaluate_batch(evaluation_samples),
-                dtype=jnp.float64,
-            )
+            evaluated_logp = problem.evaluate_batch(evaluation_samples)
             if evaluated_logp.shape != (target_batch_size,):
                 raise IntegrationFailure(
                     "Batch target returned an incompatible shape: "
@@ -931,7 +900,7 @@ class LaplaceISIntegrator(LaplaceIntegrator):
                     reason="invalid_target_shape",
                 )
             logp = logp.at[inside_indices].set(evaluated_logp[:n_inside])
-        logq = jnp.asarray(proposal.log_prob(samples), dtype=jnp.float64)
+        logq = proposal.log_prob(samples)
         bad_target = inside & (jnp.isnan(logp) | jnp.isposinf(logp))
         bad_proposal = ~jnp.isfinite(logq)
         if bool(jnp.any(bad_target)) or bool(jnp.any(bad_proposal)):
@@ -971,12 +940,12 @@ class LaplaceISIntegrator(LaplaceIntegrator):
             jnp.exp(log_weights - max_log_weight),
             0.0,
         )
-        mean_shifted = jnp.mean(shifted, dtype=jnp.float64)
+        mean_shifted = jnp.mean(shifted)
         logz = float(max_log_weight + jnp.log(mean_shifted))
         se_shifted = (
-            jnp.std(shifted, ddof=1) / jnp.sqrt(jnp.float64(len(shifted)))
+            jnp.std(shifted, ddof=1) / jnp.sqrt(len(shifted))
             if len(shifted) > 1
-            else jnp.float64(0.0)
+            else 0.0
         )
         logz_err = float(se_shifted / mean_shifted)
 
@@ -984,9 +953,7 @@ class LaplaceISIntegrator(LaplaceIntegrator):
         _, jitter = cholesky_with_jitter(covariance)
         next_state = IntegratorState(
             mode=mode,
-            covariance=covariance,
             random_key=next_key,
-            draws=samples,
             metadata=metadata,
         )
         diagnostics = dict(laplace_result.diagnostics)
@@ -1026,19 +993,19 @@ class LaplaceISIntegrator(LaplaceIntegrator):
 
     def _quadratic_proposal(self, fit) -> QuadraticProposal:
         covariance = (
-            jnp.asarray(fit.covariance, dtype=jnp.float64)
+            jnp.asarray(fit.covariance)
             * self.proposal_std_scale**2
         )
         precision = (
-            jnp.asarray(fit.precision, dtype=jnp.float64)
+            jnp.asarray(fit.precision)
             / self.proposal_std_scale**2
         )
-        gradient = jnp.asarray(fit.gradient, dtype=jnp.float64)
-        reference = jnp.asarray(fit.mode, dtype=jnp.float64)
+        gradient = jnp.asarray(fit.gradient)
+        reference = jnp.asarray(fit.mode)
         shifted_mean = reference + covariance @ gradient
         gradient_shift = 0.5 * gradient @ covariance @ gradient
         log_unbounded_normalizer = float(
-            jnp.float64(fit.logp)
+            fit.logp
             + gradient_shift
             + 0.5 * len(reference) * jnp.log(2.0 * jnp.pi)
             + 0.5 * slogdet_positive(covariance)
@@ -1089,7 +1056,6 @@ class LaplaceISIntegrator(LaplaceIntegrator):
                 per_replicate,
                 len(proposal.mean),
             ),
-            dtype=jnp.float64,
         )
         candidates = proposal.standard_to_physical(
             standard_normals.reshape((-1, len(proposal.mean)))
@@ -1098,7 +1064,7 @@ class LaplaceISIntegrator(LaplaceIntegrator):
             self.box_probability_replicates,
             per_replicate,
         )
-        replicate_probabilities = np.mean(inside, axis=1, dtype=np.float64)
+        replicate_probabilities = np.mean(inside, axis=1)
         probability = float(np.mean(replicate_probabilities))
         n_inside = int(np.sum(inside))
         if probability <= 0.0:
@@ -1184,7 +1150,6 @@ class LaplaceISIntegrator(LaplaceIntegrator):
         problem: FastProblem,
         state: IntegratorState | None,
     ) -> MarginalResult:
-        self._require_x64()
         if problem.bounds is None:
             raise ValueError(
                 "proposal_method='bounded_quadratic' requires finite bounds"
@@ -1217,7 +1182,7 @@ class LaplaceISIntegrator(LaplaceIntegrator):
             problem.bounds,
             residual_key,
         )
-        logp = jnp.asarray(problem.evaluate_batch(samples), dtype=jnp.float64)
+        logp = problem.evaluate_batch(samples)
         if logp.shape != (self.n_draws,):
             raise IntegrationFailure(
                 "Batch target returned an incompatible shape: "
@@ -1261,14 +1226,14 @@ class LaplaceISIntegrator(LaplaceIntegrator):
             jnp.exp(residual_log_weights - max_residual),
             0.0,
         )
-        mean_shifted = jnp.mean(shifted, dtype=jnp.float64)
+        mean_shifted = jnp.mean(shifted)
         log_residual_mean = max_residual + jnp.log(mean_shifted)
         residual_logz_err = (
             jnp.std(shifted, ddof=1)
-            / jnp.sqrt(jnp.float64(self.n_draws))
+            / jnp.sqrt(self.n_draws)
             / mean_shifted
             if self.n_draws > 1
-            else jnp.float64(0.0)
+            else 0.0
         )
         logz = float(
             quadratic.log_unbounded_normalizer
@@ -1281,10 +1246,8 @@ class LaplaceISIntegrator(LaplaceIntegrator):
         ess = effective_sample_size(residual_log_weights)
         metadata = dict(state.metadata) if state is not None else {}
         next_state = IntegratorState(
-            mode=jnp.asarray(fit.mode, dtype=jnp.float64),
-            covariance=jnp.asarray(quadratic.covariance, dtype=jnp.float64),
+            mode=fit.mode,
             random_key=next_key,
-            draws=samples,
             metadata=metadata,
         )
         diagnostics = dict(fit.diagnostics)
@@ -1323,9 +1286,9 @@ class LaplaceISIntegrator(LaplaceIntegrator):
                 "residual_logz_err": float(residual_logz_err),
                 "gradient_shift_log_normalizer": float(
                     0.5
-                    * jnp.asarray(fit.gradient, dtype=jnp.float64)
-                    @ jnp.asarray(quadratic.covariance, dtype=jnp.float64)
-                    @ jnp.asarray(fit.gradient, dtype=jnp.float64)
+                    * quadratic.gradient
+                    @ quadratic.covariance
+                    @ quadratic.gradient
                 ),
                 "shifted_mean_outside_box": bool(
                     not jnp.all(
@@ -1341,8 +1304,8 @@ class LaplaceISIntegrator(LaplaceIntegrator):
             method=self.method,
             diagnostics=diagnostics,
             state=next_state,
-            mode=jnp.asarray(fit.mode, dtype=jnp.float64),
-            covariance=jnp.asarray(quadratic.covariance, dtype=jnp.float64),
+            mode=fit.mode,
+            covariance=quadratic.covariance,
             samples=samples,
             log_weights=residual_log_weights,
         )

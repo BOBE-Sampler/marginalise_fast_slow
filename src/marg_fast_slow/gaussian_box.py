@@ -190,7 +190,6 @@ def estimate_gaussian_box_probability(
         raise ValueError("key is required when standard_normals is not given")
 
     panel_key = key
-    panel_id = 0
 
     def _count_inside(standard: jnp.ndarray) -> int:
         n_inside = 0
@@ -208,9 +207,7 @@ def estimate_gaussian_box_probability(
         primary = standard_normals
     else:
         panel_key, draw_key = jax.random.split(panel_key)
-        primary = jax.random.normal(
-            draw_key, (n_draws, dim), dtype=jnp.float64
-        )
+        primary = jax.random.normal(draw_key, (n_draws, dim))
 
     if n_replicates > 1 and n_draws % n_replicates == 0:
         per = n_draws // n_replicates
@@ -235,12 +232,8 @@ def estimate_gaussian_box_probability(
             # No key to draw more; cannot extend a fixed panel deterministically.
             break
         extra_draws = min(extra_draws * 2, max_draws - total_draws)
-        if extra_draws <= 0:
-            break
         panel_key, draw_key = jax.random.split(panel_key)
-        extra = jax.random.normal(
-            draw_key, (extra_draws, dim), dtype=jnp.float64
-        )
+        extra = jax.random.normal(draw_key, (extra_draws, dim))
         n_inside += _count_inside(extra)
         total_draws += extra_draws
         doublings += 1
@@ -255,7 +248,7 @@ def estimate_gaussian_box_probability(
         "n_replicates": int(n_replicates),
     }
     if replicate_probabilities:
-        arr = np.asarray(replicate_probabilities, dtype=np.float64)
+        arr = np.asarray(replicate_probabilities)
         diagnostics["replicate_probabilities"] = arr.tolist()
         if arr.size > 1 and np.mean(arr) > 0.0:
             diagnostics["replicate_log_probability_error"] = float(
@@ -282,6 +275,5 @@ def estimate_gaussian_box_probability(
         n_draws=int(total_draws),
         n_inside=int(n_inside),
         method="monte_carlo",
-        success=True,
         diagnostics=diagnostics,
     )

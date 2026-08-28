@@ -6,8 +6,6 @@ from collections.abc import Mapping, Sequence
 import os
 
 import jax
-
-jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp
 import numpy as np
 

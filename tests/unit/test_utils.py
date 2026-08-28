@@ -3,16 +3,10 @@ import jax.numpy as jnp
 import numpy as np
 
 from marg_fast_slow.utils import (
-    AffineTransform,
     GaussianProposal,
-    ParameterBlock,
-    StudentTProposal,
     bounds_from_mapping,
-    bounds_log_volume,
     bounds_midpoint,
-    bounds_scale,
     cholesky_with_jitter,
-    covariance_from_hessian,
     effective_sample_size,
     ensure_bounds,
     gaussian_logpdf,
@@ -20,28 +14,16 @@ from marg_fast_slow.utils import (
     in_box_fraction,
     normalised_log_weights,
     regularise_hessian_precision,
-    transform_from_bounds,
 )
 
 
-def test_bounds_and_affine_transforms():
+def test_bounds_helpers():
     bounds = ensure_bounds(np.array([[-2.0, 1.0, 4.0], [2.0, 5.0, 8.0]]), ndim=3)
     np.testing.assert_allclose(bounds, [[-2.0, 2.0], [1.0, 5.0], [4.0, 8.0]])
     np.testing.assert_allclose(bounds_midpoint(bounds), [0.0, 3.0, 6.0])
-    np.testing.assert_allclose(bounds_scale(bounds), [2.0, 2.0, 2.0])
-    assert bounds_log_volume(bounds) == np.log(64.0)
     np.testing.assert_array_equal(
         in_bounds([[0.0, 3.0, 6.0], [3.0, 3.0, 6.0]], bounds), [True, False]
     )
-
-    transform = transform_from_bounds(bounds)
-    np.testing.assert_allclose(transform.to_scaled([1.0, 1.0, 5.0]), [0.5, -1.0, -0.5])
-    np.testing.assert_allclose(transform.from_scaled([0.5, -1.0, -0.5]), [1.0, 1.0, 5.0])
-    assert isinstance(transform, AffineTransform)
-
-    block = ParameterBlock(["x", "y", "z"], bounds=bounds, labels=["X", "Y", "Z"])
-    assert block.names == ("x", "y", "z")
-    assert block.labels == ("X", "Y", "Z")
     np.testing.assert_allclose(
         bounds_from_mapping(
             ["z", "x", "y"],
@@ -53,8 +35,7 @@ def test_bounds_and_affine_transforms():
 
 def test_linear_algebra_helpers():
     hessian = np.array([[4.0, 1.0], [1.0, 3.0]])
-    covariance = covariance_from_hessian(hessian)
-    np.testing.assert_allclose(covariance @ hessian, np.eye(2), atol=1e-12)
+    covariance = np.linalg.inv(hessian)
 
     chol, jitter = cholesky_with_jitter(covariance)
     assert jitter == 0.0
@@ -93,17 +74,12 @@ def test_all_nonpositive_hessian_uses_scaled_diagonal_fallback():
     assert np.all(np.linalg.eigvalsh(covariance) > 0.0)
 
 
-def test_proposals_and_weight_diagnostics():
+def test_gaussian_proposal_and_weight_diagnostics():
     covariance = jnp.array([[2.0]])
     proposal = GaussianProposal(jnp.array([1.0]), covariance)
     samples, standard_normals = proposal.sample(jax.random.PRNGKey(4), 16)
     assert samples.shape == standard_normals.shape == (16, 1)
     np.testing.assert_allclose(gaussian_logpdf([[1.0]], [1.0], covariance), [-0.5 * np.log(4.0 * np.pi)])
-
-    student_samples, scaled = StudentTProposal(jnp.array([1.0]), covariance).sample(
-        jax.random.PRNGKey(5), 16
-    )
-    assert student_samples.shape == scaled.shape == (16, 1)
 
     log_weights = jnp.array([0.0, -jnp.log(3.0)])
     np.testing.assert_allclose(jnp.sum(jnp.exp(normalised_log_weights(log_weights))), 1.0)

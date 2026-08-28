@@ -6,9 +6,6 @@ import argparse
 from pathlib import Path
 import sys
 
-import jax
-
-jax.config.update("jax_enable_x64", True)
 import numpy as np
 
 EXAMPLES = Path(__file__).resolve().parents[1]

@@ -7,6 +7,7 @@ for convenience; optional BOBE and Cobaya helpers live under
 
 from jax import config as _jax_config
 
+# Configure precision once, before importing modules that create JAX arrays.
 _jax_config.update("jax_enable_x64", True)
 
 from .integrators.analytic import AnalyticGaussianIntegrator  # noqa: E402

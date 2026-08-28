@@ -32,22 +32,12 @@ def ensure_bounds(bounds, ndim: int | None = None):
         raise ValueError("bounds must have shape (n_dim, 2) or (2, n_dim)")
     if bool(jnp.any(result[:, 0] >= result[:, 1])):
         raise ValueError("each lower bound must be strictly smaller than its upper bound")
-    return jnp.asarray(result, dtype=float)
+    return result
 
 
 def bounds_midpoint(bounds):
     bounds = ensure_bounds(bounds)
     return 0.5 * (bounds[:, 0] + bounds[:, 1])
-
-
-def bounds_scale(bounds):
-    bounds = ensure_bounds(bounds)
-    return 0.5 * (bounds[:, 1] - bounds[:, 0])
-
-
-def bounds_log_volume(bounds) -> float:
-    bounds = ensure_bounds(bounds)
-    return float(jnp.sum(jnp.log(bounds[:, 1] - bounds[:, 0])))
 
 
 def in_bounds(points, bounds):
@@ -58,50 +48,6 @@ def in_bounds(points, bounds):
 
 def bounds_from_mapping(names: Sequence[str], bounds: Mapping[str, tuple[float, float]]):
     return ensure_bounds([bounds[name] for name in names], ndim=len(names))
-
-
-@dataclass(frozen=True, slots=True)
-class ParameterBlock:
-    names: tuple[str, ...]
-    bounds: object | None = None
-    labels: tuple[str, ...] | None = None
-
-    def __init__(
-        self,
-        names: Sequence[str],
-        bounds=None,
-        labels: Sequence[str] | None = None,
-    ) -> None:
-        object.__setattr__(self, "names", tuple(names))
-        object.__setattr__(
-            self,
-            "bounds",
-            ensure_bounds(bounds, ndim=len(names)) if bounds is not None else None,
-        )
-        object.__setattr__(self, "labels", tuple(labels) if labels is not None else tuple(names))
-
-
-@dataclass(frozen=True, slots=True)
-class AffineTransform:
-    """Affine map between physical coordinates and scaled coordinates."""
-
-    center: object
-    scale: object
-
-    def to_scaled(self, x):
-        return (jnp.asarray(x, dtype=float) - self.center) / self.scale
-
-    def from_scaled(self, u):
-        return self.center + self.scale * jnp.asarray(u, dtype=float)
-
-    @property
-    def log_abs_det(self) -> float:
-        return float(jnp.sum(jnp.log(jnp.abs(self.scale))))
-
-
-def transform_from_bounds(bounds) -> AffineTransform:
-    bounds = ensure_bounds(bounds)
-    return AffineTransform(center=bounds_midpoint(bounds), scale=bounds_scale(bounds))
 
 
 def symmetrise(matrix) -> np.ndarray:
@@ -131,13 +77,6 @@ def cholesky_with_jitter(
     return np.linalg.cholesky(matrix + current * eye), current
 
 
-def regularise_positive_definite(matrix, floor: float = 1e-10) -> np.ndarray:
-    matrix = symmetrise(matrix)
-    values, vectors = np.linalg.eigh(matrix)
-    values = np.clip(values, floor, None)
-    return symmetrise((vectors * values) @ vectors.T)
-
-
 def regularise_hessian_precision(
     hessian,
     *,
@@ -163,7 +102,7 @@ def regularise_hessian_precision(
     if not 0.0 <= diagonal_shrinkage <= 1.0:
         raise ValueError("diagonal_shrinkage must lie in [0, 1]")
 
-    matrix = symmetrise(hessian).astype(np.float64, copy=False)
+    matrix = symmetrise(hessian)
     if not np.all(np.isfinite(matrix)):
         raise ValueError("Hessian contains non-finite entries")
     try:
@@ -238,12 +177,6 @@ def regularise_hessian_precision(
     return regularised_precision, covariance, diagnostics
 
 
-def covariance_from_hessian(hessian, floor: float = 1e-10) -> np.ndarray:
-    hessian = regularise_positive_definite(hessian, floor=floor)
-    values, vectors = np.linalg.eigh(hessian)
-    return symmetrise((vectors * (1.0 / values)) @ vectors.T)
-
-
 def slogdet_positive(matrix) -> float:
     sign, logdet = np.linalg.slogdet(symmetrise(matrix))
     if sign <= 0:
@@ -285,41 +218,17 @@ class GaussianProposal:
 
     def standard_to_physical(self, standard_normals):
         chol, _ = cholesky_with_jitter(self.covariance)
-        return self.mean + jnp.asarray(
-            standard_normals, dtype=jnp.float64
-        ) @ jnp.asarray(chol, dtype=jnp.float64).T
+        return self.mean + jnp.asarray(standard_normals) @ jnp.asarray(chol).T
 
     def sample(self, key, n_draws: int):
         standard_normals = jax.random.normal(
             key,
             (n_draws, len(self.mean)),
-            dtype=jnp.float64,
         )
         return self.standard_to_physical(standard_normals), standard_normals
 
     def log_prob(self, points):
         return gaussian_logpdf(points, self.mean, self.covariance)
-
-
-@dataclass(slots=True)
-class StudentTProposal:
-    mean: object
-    covariance: object
-    df: float = 5.0
-
-    def __post_init__(self) -> None:
-        self.mean = jnp.asarray(self.mean, dtype=float)
-        self.covariance = jnp.asarray(self.covariance, dtype=float)
-
-    def sample(self, key, n_draws: int):
-        key_normals, key_gamma = jax.random.split(key)
-        dim = len(self.mean)
-        normals = jax.random.normal(key_normals, (n_draws, dim))
-        chi_square = jax.random.gamma(key_gamma, self.df / 2.0, (n_draws,)) * 2.0
-        scaled = normals / jnp.sqrt(chi_square[:, None] / self.df)
-        chol, _ = cholesky_with_jitter(self.covariance)
-        return self.mean + scaled @ jnp.asarray(chol).T, scaled
-
 
 def normalised_log_weights(log_weights):
     log_weights = jnp.asarray(log_weights, dtype=float)
