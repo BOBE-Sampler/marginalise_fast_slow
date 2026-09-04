@@ -35,11 +35,11 @@ def build_muse_likelihood(components=("ϕϕ",)):
         import muse3glike
     except ImportError as error:
         raise ImportError(
-            "Install the official MUSE likelihood with:\n"
-            "python -m pip install 'muse3glike @ "
-            "https://lambda.gsfc.nasa.gov/data/suborbital/SPT/"
-            "muse_3g_like_march_2025.zip"
-            "#subdirectory=muse_3g_like_march_2025'"
+            "Install the official MUSE likelihood from:\n"
+            "https://pole.uchicago.edu/public/data/ge25/index.html "
+            # "https://lambda.gsfc.nasa.gov/data/suborbital/SPT/"
+            # "muse_3g_like_march_2025.zip"
+            # "#subdirectory=muse_3g_like_march_2025'"
         ) from error
     return muse3glike.spt3g_2yr_delensed_ee_optimal_pp_muse(
         components=list(components)
