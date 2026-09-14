@@ -22,6 +22,11 @@ dependencies = [
 [project.optional-dependencies]
 bobe = ["BOBE"]
 cobaya = ["cobaya"]
+clipy = [
+  "cobaya",
+  "clipy-like>=0.15",
+  "camb",
+]
 spt = [
   "candl-like>=2.2",
   "spt-candl-data>=2.0",

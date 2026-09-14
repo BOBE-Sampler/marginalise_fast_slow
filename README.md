@@ -36,6 +36,12 @@ For the native SPT Cobaya likelihood:
 pip install -e '.[bobe,cobaya,spt]'
 ```
 
+For the native Clipy Planck Cobaya likelihood:
+
+```bash
+pip install -e '.[bobe,cobaya,clipy]'
+```
+
 For development:
 
 ```bash
@@ -69,7 +75,7 @@ logz = likelihood(np.array([0.2]))
 
 - `examples/01_lcdm_lite`: Planck-lite LCDM with one fast calibration parameter.
 - `examples/02_camspec_desi`: high-l CamSpec TTTEEE + DESI with JAX fast marginalisation.
-- `examples/03_clipy_planck`: Planck plik TTTEEE with 21D clipy nuisance marginalisation.
+- `examples/03_clipy_planck`: Planck plik TTTEEE+lowT+lowE with 21D clipy nuisance marginalisation.
 - `examples/04_spt_candl`: full SPT-3G D1 T&E + MUSE ϕϕ for LCDM and LCDM+Neff+YHe, with 43D candl nuisance marginalisation.
 
 The SPT directory provides native Cobaya YAMLs for LCDM and LCDM+Neff+YHe.
@@ -77,11 +83,16 @@ Each YAML places the 43-dimensional nuisance integrator inside the likelihood
 block and can be passed directly to either `cobaya-run` or the directory's
 YAML-driven BOBE runner.
 
+The Clipy directory provides native Cobaya YAMLs for LCDM and five extensions.
+Each combines high-l plik, Commander lowT, and SimAll lowE; its likelihood block
+owns all 21 Planck nuisance parameters and their normalized Cobaya priors. Any
+of the YAMLs can be passed directly to Cobaya or to the directory's single BOBE
+runner. Its post-processing script recovers the private nuisance posterior from
+a saved BOBE slow chain using the same YAML.
+
 Each example README lists only the external packages and data needed by that
 example.
 
 ## TODOS
 
-- get initial points from reference dist for cobaya likelihoods
-- add some extended model results
-- clipy lowl TT and EE include
+- add extended-model results

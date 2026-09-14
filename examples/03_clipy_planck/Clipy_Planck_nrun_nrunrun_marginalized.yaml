@@ -1,0 +1,90 @@
+# Slow-only Cobaya model for Planck 2018 TTTEEE + lowT + lowE nrun+nrunrun.
+likelihood:
+  marg_fast_slow.cobaya_likelihoods.ClipyPlanckMarginalized:
+    preset: planck_2018_plik_ttteee_lowl_lowe
+    normalization: normalized
+    batch_size: 256
+    integrator:
+      method: bounded_laplace_is
+      options:
+        n_residual_draws: 2048
+        max_candidate_multiplier: 2000.0
+        box_probability_draws: 131072
+        seed: 42
+        residual_seed: 42
+        use_common_randoms: true
+        maxiter: 2000
+        maxcor: 10
+        hessian_floor: 1.0e-4
+        hessian_relative_floor: 1.0e-4
+        ftol: 1.0e-12
+        gtol: 1.0e-7
+
+theory:
+  camb:
+    extra_args:
+      lens_potential_accuracy: 1
+
+params:
+  ombh2:
+    prior: {min: 0.02116938, max: 0.02355012}
+    ref: {dist: norm, loc: 0.022344510409269606, scale: 0.00016631929700962136}
+    proposal: 0.00015
+    renames: omegabh2
+    latex: \Omega_\mathrm{b} h^2
+  omch2:
+    prior: {min: 0.10927116, max: 0.13112932}
+    ref: {dist: norm, loc: 0.1206401708844172, scale: 0.001457629354767991}
+    proposal: 0.001
+    renames: omegach2
+    latex: \Omega_\mathrm{c} h^2
+  theta_MC_100:
+    prior: {min: 1.03842724, max: 1.04337991}
+    ref: {dist: norm, loc: 1.0408600091547133, scale: 0.00031100124337674084}
+    proposal: 0.0003
+    drop: true
+    renames: theta
+    latex: 100\theta_\mathrm{MC}
+  cosmomc_theta:
+    value: "lambda theta_MC_100: 1e-2*theta_MC_100"
+    derived: false
+  tau:
+    prior: {min: 0.01, max: 0.11744397}
+    ref: {dist: norm, loc: 0.057717212223698161, scale: 0.0085801232655358921}
+    proposal: 0.004
+    latex: \tau_\mathrm{reio}
+  ns:
+    prior: {min: 0.92991253, max: 0.99980235}
+    ref: {dist: norm, loc: 0.96122652925380192, scale: 0.0053245378595362797}
+    proposal: 0.003
+    latex: n_\mathrm{s}
+  logA:
+    prior: {min: 2.91743316, max: 3.17203728}
+    ref: {dist: norm, loc: 3.0529590610852813, scale: 0.017567836351139132}
+    proposal: 0.01
+    drop: true
+    latex: \ln(10^{10} A_\mathrm{s})
+  As:
+    value: "lambda logA: 1e-10*np.exp(logA)"
+    latex: A_\mathrm{s}
+  nrun:
+    prior: {min: -0.06, max: 0.06}
+    ref: {dist: norm, loc: 0.001202658095849305, scale: 0.0099836638307247965}
+    proposal: 0.006
+    latex: n_\mathrm{run}
+  nrunrun:
+    prior: {min: -0.07, max: 0.09}
+    ref: {dist: norm, loc: 0.011923853119991477, scale: 0.012751971170579537}
+    proposal: 0.008
+    latex: n_\mathrm{run,run}
+  mnu: 0.06
+  omk: 0.0
+
+sampler:
+  mcmc:
+    Rminus1_stop: 0.03
+    Rminus1_cl_stop: 0.2
+    proposal_scale: 1.9
+
+output: chains/clipy_planck_nrun_nrunrun_marginalized
+timing: true

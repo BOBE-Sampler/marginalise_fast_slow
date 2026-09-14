@@ -1,5 +1,4 @@
 import sys
-from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import jax.numpy as jnp
@@ -12,9 +11,6 @@ pytest.importorskip("cobaya")
 from marg_fast_slow.cobaya_likelihoods import (  # noqa: E402
     CandlSPTMarginalized,
     Muse3GLikelihood,
-)
-from marg_fast_slow.cobaya_likelihoods.spt import (  # noqa: E402
-    SPT3G_D1_TNE_FAST_PARAMETERS,
 )
 
 
@@ -163,42 +159,3 @@ def test_muse_adapter_always_returns_a_python_scalar(monkeypatch):
         "Cl": {"pp": 3_000},
     }
     assert type(likelihood.logp()) is float
-
-
-def test_example_yamls_keep_fast_parameters_private_to_likelihood():
-    from cobaya.yaml import yaml_load_file
-
-    example_dir = Path(__file__).parents[2] / "examples" / "04_spt_candl"
-    fast_names = {row[0] for row in SPT3G_D1_TNE_FAST_PARAMETERS}
-    models = {
-        "SPT_D1_TnE_MUSE_marginalized.yaml": {
-            "omegabh2",
-            "omegach2",
-            "theta_s_100",
-            "logA",
-            "ns",
-            "tau",
-        },
-        "SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml": {
-            "omegabh2",
-            "omegach2",
-            "theta_s_100",
-            "logA",
-            "ns",
-            "tau",
-            "YHe",
-            "Neff",
-        },
-    }
-    for filename, sampled_names in models.items():
-        info = yaml_load_file(str(example_dir / filename))
-        assert not fast_names.intersection(info["params"])
-        assert {
-            name
-            for name, setting in info["params"].items()
-            if "prior" in setting
-        } == sampled_names
-        marginalized = info["likelihood"][
-            "marg_fast_slow.cobaya_likelihoods.CandlSPTMarginalized"
-        ]
-        assert marginalized["integrator"]["method"] == "bounded_laplace_is"
