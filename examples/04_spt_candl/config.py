@@ -15,9 +15,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 # Choose the cosmological model with MARG_MODEL.
 MODEL = os.environ.get("MARG_MODEL", "lcdm")
-# Numerical BOBE boxes are no wider than 12 marginal posterior standard
-# deviations measured from each model's released SPT-lite reference chain.
-# Released physical prior limits are retained when they are already narrower.
+# Numerical BOBE boxes extend at most five marginal posterior standard
+# deviations on either side of the mean measured from each model's released
+# SPT-lite reference chain. Released physical prior limits are retained when
+# they are already narrower.
 _MODELS = {
     "lcdm": {
         "title": "LCDM",
@@ -38,12 +39,12 @@ _MODELS = {
             r"\tau",
         ),
         "bounds": (
-            (0.0210, 0.0235),
-            (0.112, 0.130),
-            (1.0385, 1.0455),
-            (2.97, 3.14),
-            (0.88, 1.02),
-            (0.02, 0.09),
+            (0.0211393600859, 0.0232953387515),
+            (0.113010460857, 0.128803311223),
+            (1.03876523876, 1.04463332329),
+            (2.98196832356, 3.12747070206),
+            (0.887091003542, 1.01179857022),
+            (0.021043227872, 0.0804268793107),
         ),
         "reference": (
             0.02221735,
@@ -79,14 +80,14 @@ _MODELS = {
             r"N_{\rm eff}",
         ),
         "bounds": (
-            (0.0207, 0.0240),
-            (0.080, 0.168),
-            (1.0350, 1.0495),
-            (2.945, 3.165),
-            (0.85, 1.10),
-            (0.02, 0.09),
-            (0.10, 0.50),
-            (2.00, 6.00),
+            (0.0209892044588, 0.0237416685375),
+            (0.0833458559383, 0.156736303234),
+            (1.03603537201, 1.04822243222),
+            (2.96247154829, 3.14924100787),
+            (0.857103782287, 1.06713437624),
+            (0.0207704830524, 0.0809950760539),
+            (0.10, 0.442861297716),
+            (2.00, 5.63786463119),
         ),
         "reference": (
             0.02236544,
@@ -185,7 +186,7 @@ FAST_LABELS = tuple(
 
 # The existing full-joint LCDM chain is used only to precondition the nuisance
 # optimizer. Scientific comparisons use the released SPT-lite + MUSE chains.
-PRECONDITIONER_NPZ = os.path.join(HERE, "chains", "nuts_reference.npz")
+PRECONDITIONER_NPZ = None #os.path.join(HERE, "chains", "nuts_reference.npz")
 
 PRECONDITIONER_SLOW = (
     "omega_b",
@@ -287,7 +288,13 @@ def _build_integrator(kind: str, *, seed: int):
 
 INTEGRATOR_KIND = os.environ.get("MARG_INTEGRATOR", "bounded_laplace_is")
 INTEGRATOR = _build_integrator(INTEGRATOR_KIND, seed=42)
-NAME = f"spt_d1_tne_muse_{_MODEL['tag']}_{INTEGRATOR.method}"
+# Distinguish runs where the nuisance optimizer preconditioner has been
+# explicitly disabled, while preserving the existing name when it is enabled.
+_PRECONDITIONER_SUFFIX = "" if PRECONDITIONER_NPZ else "_no_preconditioner"
+NAME = (
+    f"spt_d1_tne_muse_{_MODEL['tag']}_{INTEGRATOR.method}"
+    f"{_PRECONDITIONER_SUFFIX}"
+)
 RESULTS_DIR = os.path.join(HERE, "results")
 
 # Resolved after candl exposes its Gaussian prior blocks. "auto" normalizes

@@ -70,8 +70,8 @@ the lite chains contain only their two calibration parameters.
 
 An existing full-primary LCDM NUTS sample is used only as a numerical
 preconditioner for the 43-dimensional nuisance optimizer. It is not plotted as
-a scientific reference. If it is absent, the integrator falls back to local
-Hessian scaling.
+a scientific reference. Set `PRECONDITIONER_NPZ = None`, or run without that
+file, to make the integrator fall back to local-Hessian scaling.
 
 ## Validate
 

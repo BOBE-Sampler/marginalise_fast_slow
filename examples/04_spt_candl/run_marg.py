@@ -155,7 +155,7 @@ def main(*, n_reference_init: int = 0, reference_init_seed: int = 0) -> None:
     bobe = BOBE(
         loglikelihood=likelihood,
         likelihood_name=cfg.NAME,
-        resume=True,
+        resume=False,
         resume_file=os.path.join(cfg.RESULTS_DIR, cfg.NAME),
         save_dir=cfg.RESULTS_DIR,
         save=True,
@@ -175,15 +175,15 @@ def main(*, n_reference_init: int = 0, reference_init_seed: int = 0) -> None:
     )
     results = bobe.run(
         acq="wipstd",
-        min_evals=75,
+        min_evals=50,
         max_evals=500,
         max_gp_size=1_000,
         convergence_n_iters=2,
         fit_n_points=20,
         batch_size=5,
-        ns_n_points=10,
+        ns_n_points=5,
         num_hmc_warmup=1_024,
-        num_hmc_samples=8_192,
+        num_hmc_samples=4096,
         mc_points_size=512,
         num_chains=4,
         logz_threshold=0.5,

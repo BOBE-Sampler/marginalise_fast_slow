@@ -84,9 +84,9 @@ _LCDM_DIRECTORY = os.path.join(HERE, "chains", "base", "plikHM_TTTEEE_lowl_lowE"
 PRECONDITIONER_CHAIN_ROOT = os.path.join(
     _LCDM_DIRECTORY, "base_plikHM_TTTEEE_lowl_lowE"
 )
-PRECONDITIONER_COVMAT = os.path.join(
-    _LCDM_DIRECTORY, "dist", "base_plikHM_TTTEEE_lowl_lowE.covmat"
-)
+PRECONDITIONER_COVMAT = None  # os.path.join(
+#    _LCDM_DIRECTORY, "dist", "base_plikHM_TTTEEE_lowl_lowE.covmat"
+#)
 # The slow names present in the LCDM covmat (extended slow params are left out).
 PRECONDITIONER_SLOW = ("ombh2", "omch2", "theta_MC_100", "tau", "ns", "logA")
 
@@ -288,8 +288,15 @@ def _build_integrator(kind: str, *, seed: int):
 INTEGRATOR_KIND = os.environ.get("MARG_INTEGRATOR", "bounded_laplace_is")
 INTEGRATOR = _build_integrator(INTEGRATOR_KIND, seed=42)
 
-# The run name carries the model tag, so each model writes to a separate file.
-NAME = f"clipy_plik_ttteee_lowl_{_MODEL['tag']}_{INTEGRATOR.method}"
+# The run name carries the model tag, and distinguishes runs where the LCDM
+# optimizer preconditioner has been explicitly disabled.
+_PRECONDITIONER_SUFFIX = (
+    "" if PRECONDITIONER_COVMAT else "_no_preconditioner"
+)
+NAME = (
+    f"clipy_plik_ttteee_lowl_{_MODEL['tag']}_{INTEGRATOR.method}"
+    f"{_PRECONDITIONER_SUFFIX}"
+)
 RESULTS_DIR = os.path.join(HERE, "results")
 
 # Recovery uses the bounded-Laplace importance sampler: its residual weights
