@@ -111,12 +111,18 @@ fast-only plot retain all importance proposals. The joint plot uses one
 conditional draw per resampled slow point so GetDist smoothing reflects the
 number of independent slow locations.
 
-The additional `Clipy_Planck_omegak.yaml`, `Clipy_Planck_nnu_mnu.yaml`, and
-`Clipy_Planck_nrun_nrunrun.yaml` configurations match the extended-model
-reference chains bundled under `chains/base_omegak/`, `chains/base_nnu_mnu/`,
-and `chains/base_nrun_nrunrun/`. They use only the same three Planck likelihood
-components through Clipy; no external BAO likelihood is included. Select a
-model through `MARG_MODEL` when running any of the analysis scripts:
+The five additional `Clipy_Planck_*.yaml` configurations match their
+extended-model reference chains bundled under the corresponding `chains/base_*`
+directories. They use only the same three Planck likelihood components through
+Clipy; no external BAO likelihood is included.
+
+All Clipy configurations use the weighted means of the bundled base-LCDM
+`base_plikHM_TTTEEE_lowl_lowE` reference chain for the six shared LCDM
+parameter references. Their uniform prior bounds are the corresponding means
+plus or minus eight marginal standard deviations from that same analysis. The
+lower `tau` bound is clipped to the reference-chain prior minimum of `0.01`.
+
+Select a model through `MARG_MODEL` when running any of the analysis scripts:
 
 ```bash
 MARG_MODEL=omegak python run_marg.py
