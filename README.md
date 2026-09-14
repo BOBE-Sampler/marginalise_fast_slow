@@ -30,6 +30,12 @@ With the optional BOBE and Cobaya adapters:
 pip install -e '.[bobe,cobaya]'
 ```
 
+For the native SPT Cobaya likelihood:
+
+```bash
+pip install -e '.[bobe,cobaya,spt]'
+```
+
 For development:
 
 ```bash
@@ -65,6 +71,11 @@ logz = likelihood(np.array([0.2]))
 - `examples/02_camspec_desi`: high-l CamSpec TTTEEE + DESI with JAX fast marginalisation.
 - `examples/03_clipy_planck`: Planck plik TTTEEE with 21D clipy nuisance marginalisation.
 - `examples/04_spt_candl`: full SPT-3G D1 T&E + MUSE ϕϕ for LCDM and LCDM+Neff+YHe, with 43D candl nuisance marginalisation.
+
+The SPT directory provides native Cobaya YAMLs for LCDM and LCDM+Neff+YHe.
+Each YAML places the 43-dimensional nuisance integrator inside the likelihood
+block and can be passed directly to either `cobaya-run` or the directory's
+YAML-driven BOBE runner.
 
 Each example README lists only the external packages and data needed by that
 example.

@@ -25,6 +25,7 @@ from .integrators.laplace import (
 )  # noqa: E402
 from .integrators.nested import NautilusIntegrator  # noqa: E402
 from .integrators.vegas import VegasIntegrator  # noqa: E402
+from .integrators.factory import build_integrator  # noqa: E402
 from .likelihoods import (  # noqa: E402
     GaussianCovModel,
     IntegratorDiagnosticRecorder,
@@ -68,6 +69,7 @@ __all__ = [
     "UniformGridIntegrator",
     "VegasIntegrator",
     "gaussian_from_samples",
+    "build_integrator",
     "load_gaussian_from_chain",
     "load_gaussian_from_covmat",
     "resample_joint_posterior",

@@ -26,7 +26,6 @@ spt = [
   "candl-like>=2.2",
   "spt-candl-data>=2.0",
   "classy>=3.2",
-  "getdist>=1.5",
   "muse3glike @ https://lambda.gsfc.nasa.gov/data/suborbital/SPT/muse_3g_like_march_2025.zip#subdirectory=muse_3g_like_march_2025",
 ]
 dev = [

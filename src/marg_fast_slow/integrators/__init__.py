@@ -1,7 +1,13 @@
 """Fast-space integrators."""
 
 from .analytic import AnalyticGaussianIntegrator
-from .base import FastIntegrator, GaussHermiteIntegrator, GridIntegrator, UniformGridIntegrator
+from .base import (
+    FastIntegrator,
+    GaussHermiteIntegrator,
+    GridIntegrator,
+    UniformGridIntegrator,
+)
+from .factory import build_integrator
 from .laplace import (
     BoundedLaplaceISIntegrator,
     BoundedLaplaceIntegrator,
@@ -25,4 +31,5 @@ __all__ = [
     "NautilusIntegrator",
     "UniformGridIntegrator",
     "VegasIntegrator",
+    "build_integrator",
 ]

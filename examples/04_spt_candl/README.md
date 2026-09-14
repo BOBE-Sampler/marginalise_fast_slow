@@ -1,150 +1,231 @@
-# Example 04: full SPT-3G D1 T&E + MUSE
+# Example 04: marginalised SPT-3G D1 T&E + MUSE
 
-This directory contains two fast/slow examples using the SPT-3G D1 data
-combination called `D1` in arXiv:2506.20707v2:
+This example defines the SPT analysis as a native Cobaya model. Cobaya samples
+only the cosmological parameters, while `CandlSPTMarginalized` integrates the
+43 nuisance parameters of the SPT-3G D1 multifrequency TT/TE/EE likelihood at
+each cosmological point. The SPT-3G two-year MUSE lensing likelihood is a
+second, ordinary Cobaya likelihood in the same model.
 
-| `MARG_MODEL` | slow space | fast space |
-|---|---:|---:|
-| `lcdm` | 6 LCDM parameters | 43 primary T&E nuisance parameters |
-| `nnu_yhe` | LCDM + Neff + YHe (8 parameters) | the same 43 nuisance parameters |
+The same YAML file can be evaluated by Cobaya or supplied to BOBE. It contains
+the theory calculation, cosmological parameters and priors, both likelihood
+blocks, and the fast-integrator settings.
 
-Both examples combine:
+## Files
 
-- the full multifrequency primary TT/TE/EE likelihood exposed by
-  `spt_candl_data.SPT3G_D1_TnE_multifreq`; and
-- only the `ϕϕ` component of the SPT-3G two-year MUSE likelihood.
+| File | Purpose |
+|---|---|
+| [`SPT_D1_TnE_MUSE_marginalized.yaml`](SPT_D1_TnE_MUSE_marginalized.yaml) | Six-parameter LCDM model |
+| [`SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml`](SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml) | Eight-parameter LCDM + `Neff` + `YHe` model |
+| [`run_bobe.py`](run_bobe.py) | Runs BOBE from either Cobaya YAML |
+| [`plot.ipynb`](plot.ipynb) | Compares a saved BOBE posterior with the corresponding released reference chain |
 
-MUSE's own systematics are already analytically marginalized by the released
-likelihood. Its contribution depends only on the slow cosmology. The explicit
-fast conditional is therefore exactly the 43-dimensional candl nuisance
-space. candl supplies the nuisance Gaussian priors and the
-`tau = 0.051 +/- 0.006` prior; no second tau prior is added.
+## Likelihood structure
 
-## Theory and parameterization
+### Primary SPT likelihood
 
-CLASS computes lensed TT/TE/EE spectra for candl and the raw lensing-potential
-`C_L^phiphi` spectrum for MUSE. The accuracy settings and massive-neutrino
-convention follow the released SPT chain YAML files. Both examples sample
-`100 theta_s`, as those chains do. In the extended model the public `Neff`
-coordinate is translated to CLASS with `N_ur = Neff - 1`, matching the
-reference-chain definition, and `YHe` is passed directly.
+The `CandlSPTMarginalized` block loads
+`spt_candl_data.SPT3G_D1_TnE_multifreq`. It requests the required CMB spectra
+from Cobaya's CLASS provider and uses candl's JAX likelihood, gradients, and
+Hessian to construct the conditional density in the 43 nuisance parameters.
+Those nuisance parameters are private to the likelihood and therefore do not
+appear in the top-level Cobaya `params` block.
 
-The finite BOBE boxes are capped at 12 one-dimensional posterior standard
-deviations, measured from the corresponding SPT-lite reference chain after the
-configured 30% burn-in. This avoids asking BOBE to explore the deliberately
-broad Cobaya top-hat priors in the release. The YHe and Neff bounds are already
-narrower than this cap and retain the released priors exactly:
-`0.1 < YHe < 0.5` and `2 < Neff < 6`.
+The packaged `spt3g_d1_tne` fast-parameter preset supplies, in candl's required
+order, the name, integration bounds, and optimization reference point for each
+nuisance parameter:
 
-## Requirements
-
-Install this package with BOBE plus the SPT-specific dependencies:
-
-```bash
-pip install -e '.[bobe,spt]'
+```yaml
+likelihood:
+  marg_fast_slow.cobaya_likelihoods.CandlSPTMarginalized:
+    data_set_file: spt_candl_data.SPT3G_D1_TnE_multifreq
+    fast_parameter_preset: spt3g_d1_tne
 ```
 
-The `spt` extra uses candl, `spt-candl-data`, CLASS, GetDist, and the official
-NASA LAMBDA MUSE archive. To install MUSE separately:
+Values can be changed without redefining the full preset by adding partial
+overrides under `fast_parameters`:
 
-```bash
-pip install 'muse3glike @ https://lambda.gsfc.nasa.gov/data/suborbital/SPT/muse_3g_like_march_2025.zip#subdirectory=muse_3g_like_march_2025'
+```yaml
+    fast_parameters:
+      TT_tSZ_Amp:
+        reference: 1.0
+        min: 0.0
+        max: 50.0
 ```
 
-The old CosmoPower files are no longer used: the extended model and MUSE need
-spectra outside those LCDM-only TT/TE/EE emulators.
+With `fast_parameter_preset: null`, `fast_parameters` must give a reference
+and finite bounds for every nuisance parameter required by the selected candl
+data set.
 
-## Reference chains
+The candl `tau` prior is removed from the inner likelihood with
+`external_prior_parameters: [tau]`. Cobaya applies the normalized Gaussian
+`tau` prior from the top-level parameter block once, as part of the slow
+posterior.
 
-The downloaded released chains are expected at:
+With `normalization: normalized`, the returned marginal likelihood includes
+the normalization constants for the candl Gaussian nuisance priors and for
+the bounded uniform nuisance priors. `normalization: raw` leaves those
+constants out. `logz_offset` can add an explicit constant to either result.
+
+### MUSE lensing likelihood
+
+`Muse3GLikelihood` wraps the released `muse3glike` likelihood and returns a
+Python scalar compatible with Cobaya. The YAMLs select only its `ϕϕ`
+component. Because MUSE has no parameter in the 43-dimensional candl nuisance
+space, its log likelihood is evaluated as a separate Cobaya term and added to
+the marginalised primary-SPT result.
+
+### Theory and sampled parameters
+
+CLASS supplies lensed TT/TE/EE spectra to candl and the lensing-potential
+spectrum to MUSE. Both YAMLs sample `omegabh2`, `omegach2`, `theta_s_100`,
+`logA`, `ns`, and `tau`; `As` is derived from `logA`.
+
+The extended YAML also samples `YHe` and `Neff`. It keeps one massive neutrino
+with mass 0.06 eV and maps the sampled total effective species coordinate to
+CLASS using `N_ur = Neff - 1`.
+
+## Fast integration
+
+The integrator is configured entirely inside the marginalized likelihood
+block:
+
+```yaml
+    batch_size: 512
+    integrator:
+      method: bounded_laplace_is
+      options:
+        n_residual_draws: 2048
+        box_probability_draws: 131072
+        seed: 42
+        residual_seed: 42
+        use_common_randoms: true
+        maxiter: 2000
+        maxcor: 43
+        hessian_floor: 1.0e-4
+        hessian_relative_floor: 1.0e-4
+        ftol: 1.0e-9
+        gtol: 1.0e-8
+```
+
+At each cosmological point, bounded L-BFGS-B starts at the preset fast
+reference point and finds the conditional nuisance mode. By default,
+`coordinate_scale: true` rescales the optimizer coordinates using the local
+diagonal Hessian at that reference point. There is no stored preconditioner
+matrix; `maxcor` is the L-BFGS memory size. Set `coordinate_scale: false` in
+the integrator options to disable the automatic scaling.
+
+The Hessian at the fitted mode defines a Gaussian Laplace proposal, truncated
+to the nuisance bounds. `bounded_laplace_is` then applies an importance-sampling
+residual correction. The fixed seeds and common random numbers make repeated
+evaluations at the same cosmological point deterministic. Each likelihood
+evaluation starts from the configured fast reference rather than reusing an
+optimizer state from a preceding cosmological point.
+
+The integrator method and its `options` are read by the serializable
+integrator factory. Other registered methods can be selected in the same
+block, although the supplied settings are tuned for `bounded_laplace_is`.
+
+## Slow reference distributions
+
+Each sampled cosmological parameter has a Gaussian Cobaya `ref` distribution.
+Its `loc` and `scale` are the weighted marginal mean and standard deviation
+after discarding the first 30% of the corresponding released chain:
+
+- LCDM: `chains/LCDM/S1920lite_MPP_No_OLE/CLASS.*.txt`
+- LCDM + `Neff` + `YHe`:
+  `chains/Neff_Yp/S1920lite_MPP_No_OLE/CLASS.*.txt`
+
+These `ref` entries control initialization only. They are independent
+one-dimensional distributions, not scientific priors and not a correlated
+fit to the joint posterior. The scientific priors remain under each
+parameter's `prior` entry. Their numerical values are stored directly in the
+YAMLs, so the reference chains are not needed to evaluate either model.
+
+Cobaya uses these distributions when finding or drawing an initial point.
+BOBE uses them for the `n_cobaya_init` initial design points requested by
+`run_bobe.py`.
+
+## Installation
+
+From the package repository root, install the dependencies needed by the
+Cobaya model:
+
+```bash
+pip install -e '.[cobaya,spt]'
+```
+
+To run BOBE as well:
+
+```bash
+pip install -e '.[bobe,cobaya,spt]'
+```
+
+The `spt` extra installs candl, the SPT candl data package, CLASS, and the
+released MUSE likelihood. The plotting notebook additionally requires
+GetDist and Matplotlib:
+
+```bash
+pip install getdist matplotlib
+```
+
+## Run with Cobaya
+
+From this directory, either model can be run directly:
+
+```bash
+cobaya-run SPT_D1_TnE_MUSE_marginalized.yaml
+cobaya-run SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml
+```
+
+For these runs, Cobaya reads the `sampler` block and writes to the path in the
+YAML `output` field.
+
+## Run with BOBE
+
+Pass either YAML to the single runner:
+
+```bash
+python run_bobe.py SPT_D1_TnE_MUSE_marginalized.yaml
+python run_bobe.py SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml
+```
+
+`run_bobe.py` passes the YAML path to `BOBE(loglikelihood=...)`. The sampled
+parameters, priors, reference distributions, CLASS configuration, and
+likelihoods all come from that YAML; the Python script contains the BOBE
+optimization and posterior-sampling settings.
+
+By default, results are written under `results/`, and the run name is the YAML
+filename without its extension. For example, the LCDM run uses
+`results/SPT_D1_TnE_MUSE_marginalized`. The available runner controls are:
 
 ```text
-chains/LCDM/S1920lite_MPP_No_OLE/CLASS.*.txt
-chains/Neff_Yp/S1920lite_MPP_No_OLE/CLASS.*.txt
+--output-dir PATH
+--name NAME
+--resume
+--seed INTEGER
+--n-cobaya-init INTEGER
+--n-sobol-init INTEGER
+--min-evals INTEGER
+--max-evals INTEGER
 ```
 
-They use SPT-lite + MUSE, whereas the examples use full multifrequency SPT +
-MUSE. Plotting projects both results onto the configured cosmological slow
-space. It intentionally does not compare the full nuisance posterior because
-the lite chains contain only their two calibration parameters.
+Use `python run_bobe.py --help` for defaults. BOBE does not use the YAML
+`sampler` or `output` blocks.
 
-An existing full-primary LCDM NUTS sample is used only as a numerical
-preconditioner for the 43-dimensional nuisance optimizer. It is not plotted as
-a scientific reference. Set `PRECONDITIONER_NPZ = None`, or run without that
-file, to make the integrator fall back to local-Hessian scaling.
+## Plot the result
 
-## Validate
+Open `plot.ipynb` from either this directory or the package repository root.
+Set `MODEL` to `"lcdm"` or `"nnu_yhe"`. The notebook loads the BOBE chain from
+`results/<YAML stem>` and compares it with the matching released MCMC chain,
+discarding 30% of the latter as burn-in. It saves the triangle plot beside the
+BOBE result as `<run name>_vs_reference.pdf`.
 
-Validate the external theory and likelihood stack for each model first:
+If BOBE was run with `--output-dir` or `--name`, update `BOBE_ROOT` or the
+corresponding `MODELS[MODEL]["result"]` entry in the notebook before plotting.
 
-```bash
-MARG_MODEL=lcdm python validate.py
-MARG_MODEL=nnu_yhe python validate.py
-```
+## Python info dictionaries
 
-The validation reports the standalone MUSE log likelihood, CLASS-derived H0
-and YHe, scalar/batch agreement, and candl fast derivatives. It does not run
-the configured marginal integrator.
-
-Profile a reference slow point separately from any BOBE checkpoint with:
-
-```bash
-MARG_MODEL=lcdm python benchmark_speed.py
-MARG_MODEL=nnu_yhe python benchmark_speed.py
-```
-
-The first integral includes JAX compilation and the second reports steady-state
-optimizer, box-probability, residual-correction, and estimated total timings.
-Use `--residual-draws 512` to measure the optional speed/Monte-Carlo-error
-tradeoff without changing the configured run or its name. Production remains at
-2,048 residual draws by default.
-
-## Run BOBE
-
-```bash
-MARG_MODEL=lcdm python run_marg.py
-MARG_MODEL=nnu_yhe python run_marg.py
-```
-
-As in the clipy example, `lcdm` is the default, so plain `python run_marg.py`
-runs LCDM.
-
-Select the fast integrator with `MARG_INTEGRATOR`. The default is the
-boundary-aware residual importance sampler:
-
-```bash
-MARG_INTEGRATOR=bounded_laplace_is python run_marg.py
-MARG_INTEGRATOR=bounded_laplace python run_marg.py
-```
-
-Each model/integrator pair gets a distinct name in the shared `results/`
-directory. Every evaluation is recorded in
-`<name>_integrator_diagnostics.jsonl`, and the slow triangle is overlaid with
-the selected SPT-lite + MUSE reference. New diagnostic records include separate
-`model_freeze_seconds` and `fast_integration_seconds` fields.
-
-BOBE can also be seeded with bounded draws from a weighted Gaussian fit to the
-selected reference chain, using the same interface as the clipy run:
-
-```bash
-MARG_MODEL=nnu_yhe python run_marg.py \
-  --reference-init-points 8 --reference-init-seed 42
-```
-
-The default `MARG_LOGZ_OFFSET=auto` normalizes the internal candl Gaussian
-fast priors, uniform fast priors, and the candl tau prior. Set
-`MARG_LOGZ_OFFSET=raw` for the unnormalized fast integral, or provide a numeric
-constant explicitly. A CLASS call at release accuracy is substantially slower
-than the old LCDM emulator call, so these are production-scale runs.
-
-## Recover primary-SPT nuisance parameters
-
-After a BOBE run, reconstruct weighted full-space samples with:
-
-```bash
-MARG_MODEL=lcdm python resample_fast.py
-MARG_MODEL=nnu_yhe python resample_fast.py
-```
-
-The recovered fast and joint plots contain the full-SPT result alone. A
-separate slow plot compares it with the appropriate lite reference chain.
+The two likelihood classes can also be used in a Python Cobaya info
+dictionary. Their settings have the same structure as the YAML blocks. A
+constructed `FastIntegrator` instance may be supplied as `integrator` in
+Python; YAML inputs use a method name and serializable options.
