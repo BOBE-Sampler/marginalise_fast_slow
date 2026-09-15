@@ -129,11 +129,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         convergence_n_iters=2,
         fit_n_points=10,
         batch_size=5,
-        ns_n_points=5,
+        ns_n_points=10,
         num_hmc_warmup=1_024,
         num_hmc_samples=4_096,
         mc_points_size=512,
-        num_chains=5,
+        num_chains=4,
         logz_threshold=1/3,
         do_final_ns=False,
     )

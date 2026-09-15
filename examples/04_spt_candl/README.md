@@ -149,11 +149,15 @@ timed separately by the YAML's top-level `timing: true` setting.
 Set `overwrite: false` to append instead. A bare path is accepted as shorthand,
 and `diagnostics: false` disables recording.
 
+The supplied LCDM YAML enables recording at
+`results/SPT_D1_TnE_MUSE_marginalized_integrator_diagnostics.jsonl`.
+
 ## Slow reference distributions
 
 Each sampled cosmological parameter has a Gaussian Cobaya `ref` distribution.
-Its `loc` and `scale` are the weighted marginal mean and standard deviation
-after discarding the first 30% of the corresponding released chain:
+Its `loc` is the weighted marginal mean after discarding the first 30% of the
+corresponding released chain. Its `scale` is half the marginal standard
+deviation, narrowing initialization while keeping the same center:
 
 - LCDM: `chains/LCDM/S1920lite_MPP_No_OLE/CLASS.*.txt`
 - LCDM + `Neff` + `YHe`:

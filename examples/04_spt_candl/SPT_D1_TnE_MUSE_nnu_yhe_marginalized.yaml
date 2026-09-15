@@ -69,22 +69,22 @@ theory:
 params:
   omegabh2:
     prior: {min: 0.0209892044588, max: 0.0237416685375}
-    ref: {dist: norm, loc: 0.0223654364981214, scale: 0.000275246407868671}
+    ref: {dist: norm, loc: 0.0223654364981214, scale: 0.0001376232039343355}
     proposal: 0.0001
     latex: \Omega_b h^2
   omegach2:
     prior: {min: 0.0833458559383, max: 0.156736303234}
-    ref: {dist: norm, loc: 0.120041079585894, scale: 0.00733904472952488}
+    ref: {dist: norm, loc: 0.120041079585894, scale: 0.00366952236476244}
     proposal: 0.003
     latex: \Omega_c h^2
   theta_s_100:
     prior: {min: 1.03603537201, max: 1.04822243222}
-    ref: {dist: norm, loc: 1.04212890211245, scale: 0.00121870602131404}
+    ref: {dist: norm, loc: 1.04212890211245, scale: 0.00060935301065701995}
     proposal: 0.0004
     latex: 100\theta_s
   logA:
     prior: {min: 2.96247154829, max: 3.14924100787}
-    ref: {dist: norm, loc: 3.05585627807557, scale: 0.0186769459580785}
+    ref: {dist: norm, loc: 3.05585627807557, scale: 0.0093384729790392494}
     proposal: 0.01
     drop: true
     latex: \ln(10^{10} A_s)
@@ -93,24 +93,24 @@ params:
     latex: A_s
   ns:
     prior: {min: 0.857103782287, max: 1.06713437624}
-    ref: {dist: norm, loc: 0.96211907926516, scale: 0.0210030593955645}
+    ref: {dist: norm, loc: 0.96211907926516, scale: 0.010501529697782249}
     proposal: 0.01
     latex: n_s
   tau:
     prior: {dist: norm, loc: 0.051, scale: 0.006}
-    ref: {dist: norm, loc: 0.0508827795531421, scale: 0.00602245930015562}
+    ref: {dist: norm, loc: 0.0508827795531421, scale: 0.00301122965007781}
     proposal: 0.003
     latex: \tau
   YHe:
     prior: {min: 0.10, max: 0.442861297716}
-    ref: {dist: norm, loc: 0.268554509129698, scale: 0.0348613577171911}
+    ref: {dist: norm, loc: 0.268554509129698, scale: 0.01743067885859555}
     proposal: 0.01
     latex: Y_p
   # Match the standalone SPT example: one massive species is kept fixed and
   # the sampled public coordinate is translated to CLASS's massless N_ur.
   Neff:
     prior: {min: 2.00, max: 5.63786463119}
-    ref: {dist: norm, loc: 2.96736854353277, scale: 0.534099217531889}
+    ref: {dist: norm, loc: 2.96736854353277, scale: 0.26704960876594452}
     proposal: 0.1
     drop: true
     latex: N_{\rm eff}

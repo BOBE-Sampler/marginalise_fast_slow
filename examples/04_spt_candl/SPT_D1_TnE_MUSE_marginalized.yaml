@@ -9,6 +9,9 @@ likelihood:
     external_prior_parameters: [tau]
     normalization: normalized
     batch_size: 512
+    diagnostics:
+      path: results/SPT_D1_TnE_MUSE_marginalized_integrator_diagnostics.jsonl
+      overwrite: true
     integrator:
       method: bounded_laplace_is
       options:
@@ -75,22 +78,22 @@ theory:
 params:
   omegabh2:
     prior: {min: 0.0211393600859, max: 0.0232953387515}
-    ref: {dist: norm, loc: 0.0222173494187118, scale: 0.000215597866561173}
+    ref: {dist: norm, loc: 0.0222173494187118, scale: 0.00010779893328058649}
     proposal: 0.0001
     latex: \Omega_b h^2
   omegach2:
     prior: {min: 0.113010460857, max: 0.128803311223}
-    ref: {dist: norm, loc: 0.120906886039949, scale: 0.0015792850365452}
+    ref: {dist: norm, loc: 0.120906886039949, scale: 0.00078964251827259998}
     proposal: 0.001
     latex: \Omega_c h^2
   theta_s_100:
     prior: {min: 1.03876523876, max: 1.04463332329}
-    ref: {dist: norm, loc: 1.04169928102867, scale: 0.000586808453245014}
+    ref: {dist: norm, loc: 1.04169928102867, scale: 0.00029340422662250699}
     proposal: 0.0004
     latex: 100\theta_s
   logA:
     prior: {min: 2.98196832356, max: 3.12747070206}
-    ref: {dist: norm, loc: 3.05471951280938, scale: 0.0145502378508581}
+    ref: {dist: norm, loc: 3.05471951280938, scale: 0.0072751189254290499}
     proposal: 0.01
     drop: true
     latex: \ln(10^{10} A_s)
@@ -99,14 +102,14 @@ params:
     latex: A_s
   ns:
     prior: {min: 0.887091003542, max: 1.01179857022}
-    ref: {dist: norm, loc: 0.949444786879489, scale: 0.0124707566674898}
+    ref: {dist: norm, loc: 0.949444786879489, scale: 0.0062353783337449004}
     proposal: 0.005
     latex: n_s
   # This replaces candl's internal unnormalised tau quadratic. Keeping it here
   # gives Cobaya and BOBE ownership of the normalized slow prior.
   tau:
     prior: {dist: norm, loc: 0.051, scale: 0.006}
-    ref: {dist: norm, loc: 0.050735053591342, scale: 0.00593836514387475}
+    ref: {dist: norm, loc: 0.050735053591342, scale: 0.002969182571937375}
     proposal: 0.003
     latex: \tau
   H0:

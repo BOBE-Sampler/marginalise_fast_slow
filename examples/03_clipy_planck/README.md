@@ -118,14 +118,23 @@ Set `overwrite: false` to append to an existing JSONL file. A bare path is also
 accepted (`diagnostics: results/diagnostics.jsonl`), and `diagnostics: false`
 explicitly disables recording.
 
+The supplied LCDM YAML enables recording at
+`results/Clipy_Planck_LCDM_marginalized_integrator_diagnostics.jsonl`.
+
 ## Slow parameters and references
 
 Each sampled cosmological parameter has its scientific prior under `prior` and
 a separate Gaussian initialization distribution under `ref`. For every model,
-the `ref.loc` and `ref.scale` values are the weighted marginal mean and standard
-deviation of that model's matching released Planck chain after discarding the
-first 30 percent. Thus an extended model uses its own reference distribution,
-including for the six shared LCDM parameters.
+the `ref.loc` values are the weighted marginal means of that model's matching
+released Planck chain after discarding the first 30 percent. The `ref.scale`
+values are half the corresponding marginal standard deviations, giving tighter
+initialization distributions while preserving their centers. Thus an extended
+model uses its own reference distribution, including for the six shared LCDM
+parameters.
+
+In the three `nnu` models, every sampled parameter prior spans eight reference
+standard deviations on either side of that model's own `ref.loc`. Physical
+lower bounds are retained where needed, so the `mnu` prior starts at zero.
 
 These reference distributions affect initialization only; they are not added
 to the posterior. Their numbers are stored in the YAML, so reference-chain
