@@ -1,3 +1,4 @@
+import json
 import math
 from types import ModuleType
 
@@ -34,6 +35,8 @@ class _FakeClipyLikelihood:
 
 
 class _FakeProvider:
+    params = {"slow": 0.25}
+
     def get_Cl(self, *, ell_factor, units):
         assert ell_factor is False
         assert units == "FIRASmuK2"
@@ -95,8 +98,8 @@ def fake_clipy(monkeypatch, tmp_path):
     return files
 
 
-def _info(files, normalization):
-    return {
+def _info(files, normalization, diagnostics=None):
+    info = {
         "preset": "fake",
         "component_files": files,
         "normalization": normalization,
@@ -106,10 +109,20 @@ def _info(files, normalization):
             "options": {"n_nodes": 24, "max_evals": 1_000},
         },
     }
+    if diagnostics is not None:
+        info["diagnostics"] = diagnostics
+    return info
 
 
-def test_clipy_composite_owns_each_prior_once(fake_clipy):
-    normalized = ClipyPlanckMarginalized(_info(fake_clipy, "normalized"))
+def test_clipy_composite_owns_each_prior_once(fake_clipy, tmp_path):
+    diagnostic_path = tmp_path / "clipy_diagnostics.jsonl"
+    normalized = ClipyPlanckMarginalized(
+        _info(
+            fake_clipy,
+            "normalized",
+            {"path": str(diagnostic_path), "overwrite": True},
+        )
+    )
     raw = ClipyPlanckMarginalized(_info(fake_clipy, "raw"))
     normalized.provider = _FakeProvider()
     raw.provider = _FakeProvider()
@@ -142,6 +155,17 @@ def test_clipy_composite_owns_each_prior_once(fake_clipy):
     assert raw_problem.evaluate(fast) == pytest.approx(
         sum(components.values()) + expected_raw_prior
     )
-    assert normalized.logp() - raw.logp() == pytest.approx(
-        expected_offset, abs=1.0e-12
+    assert normalized.logp() - raw.logp() == pytest.approx(expected_offset)
+
+    record = json.loads(diagnostic_path.read_text())
+    assert record["status"] == "success"
+    assert record["slow"] == 0.25
+    assert record["fast_problem_setup_seconds"] >= 0.0
+    assert record["fast_integration_seconds"] >= 0.0
+    assert (
+        record["slow_point_evaluation_seconds"]
+        >= record["fast_integration_seconds"]
     )
+    assert normalized.last_result.diagnostics[
+        "slow_point_evaluation_seconds"
+    ] == pytest.approx(record["slow_point_evaluation_seconds"])

@@ -125,6 +125,30 @@ The integrator method and its `options` are read by the serializable
 integrator factory. Other registered methods can be selected in the same
 block, although the supplied settings are tuned for `bounded_laplace_is`.
 
+## Integrator diagnostics
+
+Diagnostic recording is disabled by default. It can be enabled in the
+`CandlSPTMarginalized` block:
+
+```yaml
+likelihood:
+  marg_fast_slow.cobaya_likelihoods.CandlSPTMarginalized:
+    diagnostics:
+      path: results/spt_integrator_diagnostics.jsonl
+      overwrite: true
+```
+
+Each JSON line records the sampled slow point, marginal result, scalar
+integrator diagnostics, fitted fast mode when available, and three timing
+fields. `slow_point_evaluation_seconds` measures the complete marginalized
+likelihood call, `fast_integration_seconds` isolates the fast-space integral,
+and `fast_problem_setup_seconds` covers cached-theory retrieval and conditional
+problem construction. CLASS runs earlier in Cobaya's component pipeline and is
+timed separately by the YAML's top-level `timing: true` setting.
+
+Set `overwrite: false` to append instead. A bare path is accepted as shorthand,
+and `diagnostics: false` disables recording.
+
 ## Slow reference distributions
 
 Each sampled cosmological parameter has a Gaussian Cobaya `ref` distribution.

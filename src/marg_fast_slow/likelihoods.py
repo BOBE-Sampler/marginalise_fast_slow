@@ -73,6 +73,7 @@ class IntegratorDiagnosticRecorder:
         result: MarginalResult | None,
         elapsed_seconds: float,
         error: BaseException | None = None,
+        evaluation_diagnostics: Mapping[str, Any] | None = None,
     ) -> None:
         """Write a successful result or a failed evaluation to the JSONL file."""
 
@@ -87,6 +88,9 @@ class IntegratorDiagnosticRecorder:
         record.update(
             {str(name): float(value) for name, value in zip(slow_names, slow)}
         )
+        for key, value in (evaluation_diagnostics or {}).items():
+            output_key = key if key not in record else f"diagnostic_{key}"
+            record[output_key] = _json_compatible(value)
 
         if result is not None:
             record.update(

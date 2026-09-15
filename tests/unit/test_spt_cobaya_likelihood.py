@@ -1,3 +1,4 @@
+import json
 import sys
 from types import ModuleType, SimpleNamespace
 
@@ -56,6 +57,7 @@ class _FakeCandlLike:
 class _FakeProvider:
     def __init__(self):
         self.calls = 0
+        self.params = {"slow": 0.25}
 
     def get_Cl(self, *, ell_factor, units):
         self.calls += 1
@@ -95,9 +97,12 @@ def _likelihood_info():
 
 
 def test_spt_likelihood_requests_only_theory_and_integrates_fast_prior(
-    fake_candl,
+    fake_candl, tmp_path
 ):
-    likelihood = CandlSPTMarginalized(_likelihood_info())
+    diagnostic_path = tmp_path / "spt_diagnostics.jsonl"
+    info = _likelihood_info()
+    info["diagnostics"] = str(diagnostic_path)
+    likelihood = CandlSPTMarginalized(info)
     likelihood.provider = _FakeProvider()
 
     assert likelihood.get_requirements() == {"Cl": {"tt": 4}}
@@ -121,6 +126,22 @@ def test_spt_likelihood_requests_only_theory_and_integrates_fast_prior(
     # No warm state or advancing random stream is retained by a Cobaya logp.
     assert likelihood.logp() == pytest.approx(actual, abs=0.0)
     assert likelihood.provider.calls == 2
+
+    records = [
+        json.loads(line) for line in diagnostic_path.read_text().splitlines()
+    ]
+    assert len(records) == 2
+    assert all(record["status"] == "success" for record in records)
+    assert all(record["slow"] == 0.25 for record in records)
+    assert all(
+        record["fast_problem_setup_seconds"] >= 0.0 for record in records
+    )
+    assert all(record["fast_integration_seconds"] >= 0.0 for record in records)
+    assert all(
+        record["slow_point_evaluation_seconds"]
+        >= record["fast_integration_seconds"]
+        for record in records
+    )
 
 
 def test_fast_configuration_must_match_candl(fake_candl):

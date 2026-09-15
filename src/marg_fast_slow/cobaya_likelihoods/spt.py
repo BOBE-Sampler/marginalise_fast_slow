@@ -7,6 +7,7 @@ from copy import deepcopy
 from dataclasses import replace
 import importlib
 import math
+import time
 from typing import Any
 
 import jax
@@ -22,6 +23,10 @@ except ImportError as error:  # pragma: no cover - exercised without the extra
     ) from error
 
 from marg_fast_slow.integrators.factory import build_integrator
+from marg_fast_slow.cobaya_likelihoods._diagnostics import (
+    build_diagnostic_recorder,
+    record_diagnostic,
+)
 from marg_fast_slow.types import (
     FastProblem,
     IntegrationFailure,
@@ -313,6 +318,7 @@ class CandlSPTMarginalized(Likelihood):
     batch_size: int = 512
     normalization: str = "normalized"
     logz_offset: float = 0.0
+    diagnostics: Any = None
     integrator: Any = {
         "method": "bounded_laplace_is",
         "options": {
@@ -383,6 +389,7 @@ class CandlSPTMarginalized(Likelihood):
             "total_logz_offset": self.normalization_offset,
         }
         self._integrator = build_integrator(self.integrator)
+        self._diagnostic_recorder = build_diagnostic_recorder(self.diagnostics)
         self._last_result: MarginalResult | None = None
         self._requirements = self._build_requirements()
         self._build_fast_functions()
@@ -394,6 +401,11 @@ class CandlSPTMarginalized(Likelihood):
             self._integrator.method,
             self.normalization_offset,
         )
+        if self._diagnostic_recorder is not None:
+            self.log.info(
+                "Recording integrator diagnostics in %s",
+                self._diagnostic_recorder.path,
+            )
 
     def _build_requirements(self) -> dict[str, dict[str, int]]:
         try:
@@ -520,17 +532,61 @@ class CandlSPTMarginalized(Likelihood):
         """Return the deterministic, slow-only marginal log likelihood."""
 
         del _derived, params_values
-        result = self._integrator.integrate(
-            self._make_fast_problem(), state=None
-        )
-        logz = float(result.logz + self.normalization_offset)
-        if math.isnan(logz) or logz == math.inf:
-            raise IntegrationFailure(
-                "SPT nuisance marginalisation returned an invalid log value",
-                reason="invalid_marginal_loglike",
-                diagnostics=dict(result.diagnostics),
+        start = time.perf_counter()
+        problem: FastProblem | None = None
+        integration_start: float | None = None
+        try:
+            problem = self._make_fast_problem()
+            integration_start = time.perf_counter()
+            result = self._integrator.integrate(problem, state=None)
+            finished = time.perf_counter()
+            diagnostics = dict(result.diagnostics)
+            diagnostics.update(
+                {
+                    "fast_problem_setup_seconds": integration_start - start,
+                    "fast_integration_seconds": finished - integration_start,
+                    "slow_point_evaluation_seconds": finished - start,
+                }
             )
-        self._last_result = replace(result, logz=logz)
+            logz = float(result.logz + self.normalization_offset)
+            result = replace(result, logz=logz, diagnostics=diagnostics)
+            if math.isnan(logz) or logz == math.inf:
+                raise IntegrationFailure(
+                    "SPT nuisance marginalisation returned an invalid log "
+                    "value",
+                    reason="invalid_marginal_loglike",
+                    diagnostics=dict(result.diagnostics),
+                )
+        except Exception as error:
+            failed = time.perf_counter()
+            record_diagnostic(
+                self._diagnostic_recorder,
+                provider=self.provider,
+                problem=problem,
+                result=None,
+                elapsed_seconds=failed - start,
+                error=error,
+                evaluation_diagnostics={
+                    "fast_problem_setup_seconds": (
+                        (integration_start or failed) - start
+                    ),
+                    "fast_integration_seconds": (
+                        failed - integration_start
+                        if integration_start is not None
+                        else 0.0
+                    ),
+                    "slow_point_evaluation_seconds": failed - start,
+                },
+            )
+            raise
+        self._last_result = result
+        record_diagnostic(
+            self._diagnostic_recorder,
+            provider=self.provider,
+            problem=problem,
+            result=result,
+            elapsed_seconds=finished - start,
+        )
         return logz
 
 

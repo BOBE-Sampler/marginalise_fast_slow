@@ -91,6 +91,33 @@ Clipy supplies native JAX values, gradients, Hessians, and batched evaluations.
 Fixed seeds and common random numbers make repeated likelihood evaluations
 deterministic and independent of evaluation order.
 
+## Integrator diagnostics
+
+Diagnostic recording is disabled by default. Enable it in the marginalized
+likelihood block with either a path or an options mapping:
+
+```yaml
+likelihood:
+  marg_fast_slow.cobaya_likelihoods.ClipyPlanckMarginalized:
+    diagnostics:
+      path: results/clipy_integrator_diagnostics.jsonl
+      overwrite: true
+```
+
+One JSON record is appended for every successful or failed likelihood
+evaluation. It contains the sampled slow point, the marginal log likelihood,
+the integrator's scalar diagnostics, and the fitted fast mode when available.
+`slow_point_evaluation_seconds` measures the complete marginalized-likelihood
+call, while `fast_integration_seconds` isolates the fast-space integral and
+`fast_problem_setup_seconds` measures cached-theory retrieval and construction
+of the conditional problem. CAMB is evaluated earlier in Cobaya's component
+pipeline, so its runtime is reported by Cobaya's top-level `timing: true`
+rather than by these likelihood-local fields.
+
+Set `overwrite: false` to append to an existing JSONL file. A bare path is also
+accepted (`diagnostics: results/diagnostics.jsonl`), and `diagnostics: false`
+explicitly disables recording.
+
 ## Slow parameters and references
 
 Each sampled cosmological parameter has its scientific prior under `prior` and
