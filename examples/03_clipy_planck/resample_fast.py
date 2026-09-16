@@ -1,4 +1,4 @@
-"""Recover Planck nuisance parameters from a slow-only BOBE chain."""
+"""Recover and save Planck nuisance parameters for a slow-only BOBE chain."""
 
 from __future__ import annotations
 
@@ -10,11 +10,9 @@ import warnings
 
 import jax
 import jax.numpy as jnp
-import matplotlib
 import numpy as np
 
-matplotlib.use("Agg")
-from getdist import MCSamples, loadMCSamples, plots  # noqa: E402
+from getdist import MCSamples, loadMCSamples
 from tqdm.auto import tqdm  # noqa: E402
 
 from marg_fast_slow import (  # noqa: E402
@@ -29,63 +27,6 @@ from marg_fast_slow.utils import (  # noqa: E402
 HERE = Path(__file__).resolve().parent
 LIKELIHOOD_NAME = "marg_fast_slow.cobaya_likelihoods.ClipyPlanckMarginalized"
 
-REFERENCE_ROOTS = {
-    "Clipy_Planck_LCDM_marginalized": (
-        "base",
-        "base_plikHM_TTTEEE_lowl_lowE",
-    ),
-    "Clipy_Planck_omegak_marginalized": (
-        "base_omegak",
-        "base_omegak_plikHM_TTTEEE_lowl_lowE",
-    ),
-    "Clipy_Planck_nnu_mnu_marginalized": (
-        "base_nnu_mnu",
-        "base_nnu_mnu_plikHM_TTTEEE_lowl_lowE",
-    ),
-    "Clipy_Planck_nnu_nrun_marginalized": (
-        "base_nnu_nrun",
-        "base_nnu_nrun_plikHM_TTTEEE_lowl_lowE",
-    ),
-    "Clipy_Planck_nnu_yhe_marginalized": (
-        "base_nnu_yhe",
-        "base_nnu_yhe_plikHM_TTTEEE_lowl_lowE",
-    ),
-    "Clipy_Planck_nrun_nrunrun_marginalized": (
-        "base_nrun_nrunrun",
-        "base_nrun_nrunrun_plikHM_TTTEEE_lowl_lowE",
-    ),
-}
-
-REFERENCE_NAMES = {
-    "ombh2": "omegabh2",
-    "omch2": "omegach2",
-    "theta_MC_100": "theta",
-    "omk": "omegak",
-    "YHe": "yhe",
-    "A_cib_217": "acib217",
-    "xi_sz_cib": "xi",
-    "A_sz": "asz143",
-    "ps_A_100_100": "aps100",
-    "ps_A_143_143": "aps143",
-    "ps_A_143_217": "aps143217",
-    "ps_A_217_217": "aps217",
-    "ksz_norm": "aksz",
-    "gal545_A_100": "kgal100",
-    "gal545_A_143": "kgal143",
-    "gal545_A_143_217": "kgal143217",
-    "gal545_A_217": "kgal217",
-    "galf_TE_A_100": "galfTE100",
-    "galf_TE_A_100_143": "galfTE100143",
-    "galf_TE_A_100_217": "galfTE100217",
-    "galf_TE_A_143": "galfTE143",
-    "galf_TE_A_143_217": "galfTE143217",
-    "galf_TE_A_217": "galfTE217",
-    "calib_100T": "cal0",
-    "calib_217T": "cal2",
-    "A_planck": "calPlanck",
-}
-
-
 def resolve_yaml(value: str) -> Path:
     supplied = Path(value).expanduser()
     candidates = (
@@ -98,49 +39,6 @@ def resolve_yaml(value: str) -> Path:
         }:
             return candidate.resolve()
     raise argparse.ArgumentTypeError(f"Cobaya YAML file not found: {value}")
-
-
-def _reference_root(yaml_path: Path, override: Path | None) -> Path:
-    if override is not None:
-        return override.expanduser().resolve()
-    try:
-        directory, root = REFERENCE_ROOTS[yaml_path.stem]
-    except KeyError as error:
-        raise ValueError(
-            "no bundled reference chain is known for this YAML; pass "
-            "--reference-root"
-        ) from error
-    return HERE / "chains" / directory / "plikHM_TTTEEE_lowl_lowE" / root
-
-
-def _canonical_reference(
-    root: Path,
-    names: Sequence[str],
-    labels: Sequence[str],
-    ranges: dict[str, tuple[float, float]],
-) -> MCSamples:
-    source = loadMCSamples(
-        str(root), no_cache=True, settings={"ignore_rows": 0.3}
-    )
-    source_names = source.getParamNames().list()
-    columns = []
-    for name in names:
-        source_name = REFERENCE_NAMES.get(name, name)
-        if source_name not in source_names:
-            raise KeyError(
-                f"reference chain {root} has no column for {name!r} "
-                f"(expected {source_name!r})"
-            )
-        columns.append(source_names.index(source_name))
-    return MCSamples(
-        samples=source.samples[:, columns],
-        weights=source.weights,
-        names=list(names),
-        labels=list(labels),
-        ranges=ranges,
-        label="mcmc reference",
-        sampler="mcmc",
-    )
 
 
 def _build_model(yaml_path: Path, n_fast: int, seed: int):
@@ -293,13 +191,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="output GetDist root (default: beside the BOBE chain)",
     )
-    parser.add_argument("--reference-root", type=Path, default=None)
     parser.add_argument("--n-slow", type=int, default=256)
     parser.add_argument("--n-fast", type=int, default=512)
     parser.add_argument("--seed", type=int, default=123)
     parser.add_argument("--min-ess", type=float, default=0.25)
     parser.add_argument("--warn-ess-fraction", type=float, default=0.01)
-    parser.add_argument("--no-plots", action="store_true")
     return parser
 
 
@@ -379,50 +275,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"median={np.median(ess):.2f}; failures={len(failures)}"
     )
 
-    if args.no_plots:
-        return 0
-    reference = _canonical_reference(
-        _reference_root(args.yaml, args.reference_root),
-        names,
-        all_labels,
-        ranges,
-    )
-    plot_samples = [posterior, reference]
-    plot_options = {
-        "filled": [True, False],
-        "contour_colors": ["#006FED", "black"],
-        "contour_lws": [1.3, 1.6],
-        "legend_labels": [posterior.label, reference.label],
-    }
-
-    fast_plotter = plots.get_subplot_plotter(subplot_size=1.2)
-    fast_plotter.settings.legend_fontsize = 13
-    fast_plotter.triangle_plot(
-        plot_samples, params=list(fast_names), **plot_options
-    )
-    fast_path = Path(f"{output_root}_fast.pdf")
-    fast_plotter.export(str(fast_path))
-
-    plot_indices = systematic_resample(
-        jnp.log(weights), args.n_slow, jax.random.PRNGKey(args.seed + 2)
-    )
-    unweighted = MCSamples(
-        samples=np.asarray(joint[plot_indices]),
-        names=list(names),
-        labels=list(all_labels),
-        ranges=ranges,
-        label=posterior.label,
-        sampler="uncorrelated",
-    )
-    joint_plotter = plots.get_subplot_plotter(subplot_size=1.0)
-    joint_plotter.settings.legend_fontsize = 13
-    joint_plotter.triangle_plot(
-        [unweighted, reference], params=list(names), **plot_options
-    )
-    joint_path = Path(f"{output_root}_joint.pdf")
-    joint_plotter.export(str(joint_path))
-    print(f"saved nuisance plot to {fast_path}")
-    print(f"saved slow+nuisance plot to {joint_path}")
     return 0
 
 

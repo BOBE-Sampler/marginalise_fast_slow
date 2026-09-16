@@ -193,6 +193,13 @@ released chain with 30 percent burn-in, verifies that every requested slow
 parameter exists, and plots all sampled slow parameters. It writes
 `<result>_vs_reference.pdf` beside the BOBE chain.
 
+After nuisance recovery, the final notebook cells also compare the recovered
+chain with the same reference. They write fast-only and full joint PDFs named
+`<result>_recovered_fast_vs_reference.pdf` and
+`<result>_recovered_joint_vs_reference.pdf` in the results directory. The
+joint plot uses a 256-draw unweighted systematic resample so GetDist smooths
+the repeated slow-parameter coordinates correctly.
+
 If BOBE was run with a custom output directory or name, update `BOBE_ROOT` or
 the relevant `MODELS` entry in the notebook.
 
@@ -207,12 +214,11 @@ python resample_fast.py Clipy_Planck_LCDM_marginalized.yaml
 The default input is `results/<YAML stem>`. Recovery systematically resamples
 256 slow points, rebuilds the Cobaya model with a 512-draw bounded-Laplace
 importance sampler, and evaluates one fast conditional per unique slow point.
-It writes a weighted slow+nuisance GetDist chain plus fast-only and joint PDF
-comparisons with the matching bundled Planck chain.
+It writes only the weighted slow+nuisance GetDist chain. Reference comparisons
+and all plotting are handled by `plot.ipynb`.
 
 Use `--bobe-root` and `--output-root` for custom result names, `--n-slow` and
-`--n-fast` to control the recovery size, or `--no-plots` to write only the
-chain. `--reference-root` supplies a reference chain for a custom YAML.
+`--n-fast` to control the recovery size.
 
 ## Python info dictionaries
 
