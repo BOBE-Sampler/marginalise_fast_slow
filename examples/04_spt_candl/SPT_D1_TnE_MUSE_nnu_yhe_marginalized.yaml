@@ -105,7 +105,7 @@ params:
     prior: {min: 0.10, max: 0.442861297716}
     ref: {dist: norm, loc: 0.268554509129698, scale: 0.01743067885859555}
     proposal: 0.01
-    latex: Y_p
+    latex: Y_{\rm He}
   # Match the standalone SPT example: one massive species is kept fixed and
   # the sampled public coordinate is translated to CLASS's massless N_ur.
   Neff:
