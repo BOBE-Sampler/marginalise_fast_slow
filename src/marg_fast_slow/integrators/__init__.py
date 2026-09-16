@@ -11,8 +11,6 @@ from .factory import build_integrator
 from .laplace import (
     BoundedLaplaceISIntegrator,
     BoundedLaplaceIntegrator,
-    LaplaceISIntegrator,
-    LaplaceIntegrator,
 )
 from .nested import NautilusIntegrator
 from .vegas import VegasIntegrator
@@ -26,8 +24,6 @@ __all__ = [
     "GaussHermiteIntegrator",
     "GridIntegrator",
     "IntegrationFailure",
-    "LaplaceIntegrator",
-    "LaplaceISIntegrator",
     "NautilusIntegrator",
     "UniformGridIntegrator",
     "VegasIntegrator",

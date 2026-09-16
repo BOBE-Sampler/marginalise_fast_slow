@@ -20,8 +20,6 @@ from .integrators.base import (  # noqa: E402
 from .integrators.laplace import (
     BoundedLaplaceISIntegrator,
     BoundedLaplaceIntegrator,
-    LaplaceIntegrator,
-    LaplaceISIntegrator,
 )  # noqa: E402
 from .integrators.nested import NautilusIntegrator  # noqa: E402
 from .integrators.vegas import VegasIntegrator  # noqa: E402
@@ -60,8 +58,6 @@ __all__ = [
     "IntegrationFailure",
     "IntegratorDiagnosticRecorder",
     "IntegratorState",
-    "LaplaceIntegrator",
-    "LaplaceISIntegrator",
     "MarginalResult",
     "MarginalizedLogLikelihood",
     "NautilusIntegrator",

@@ -71,6 +71,36 @@ likelihood = MarginalizedLogLikelihood(
 logz = likelihood(np.array([0.2]))
 ```
 
+## Laplace integrators
+
+The public API exposes two methods:
+
+- `BoundedLaplaceIntegrator` (factory name `bounded_laplace`) optimizes the fast
+  parameters, constructs a local Gaussian from the Hessian at the mode, and
+  evaluates the corresponding Laplace integral.
+- `BoundedLaplaceISIntegrator` (factory name `bounded_laplace_is`) starts from
+  the same quadratic approximation and applies an importance-sampling
+  correction using evaluations of the true target. It uses 256 residual draws
+  by default, configured with `n_residual_draws`.
+
+Both methods integrate either over all fast-parameter space when
+`FastProblem.bounds=None`, or over a fully finite box. For a finite box, the
+Laplace value includes the Gaussian probability mass inside the bounds. The IS
+method samples its Gaussian proposal within the same bounds and includes the
+proposal's box normalization in the importance weights. Bounds therefore
+specify the integration support in the fast parameters' physical coordinates.
+
+`MarginalResult.mode` contains the optimized fast point and
+`MarginalResult.covariance` contains the fitted curvature covariance. IS
+results also provide `MarginalResult.proposal_covariance`, which records the
+covariance used to draw proposal samples after applying `proposal_std_scale`.
+Diagnostics report the Gaussian box probability, Monte Carlo uncertainty,
+effective sample size, target-evaluation count, timings, and proposal details.
+
+Numerical or sampling failures raise `IntegrationFailure` with a machine-readable
+reason and diagnostic context. The likelihood wrappers record that information
+and propagate the exception to their caller.
+
 ## Examples
 
 - `examples/01_lcdm_lite`: Planck-lite LCDM with one fast calibration parameter.

@@ -12,8 +12,6 @@ from marg_fast_slow import (
     FastProblem,
     GridIntegrator,
     IntegrationFailure,
-    LaplaceIntegrator,
-    LaplaceISIntegrator,
     NautilusIntegrator,
     VegasIntegrator,
 )
@@ -56,13 +54,11 @@ def test_bounded_laplace_matches_boundary_gaussian():
         - math.erf((lo - mean) / (sigma * math.sqrt(2.0)))
     )
     exact = gaussian_box_logz(precision, box_probability)
-    problem = gaussian_problem(
-        [mean], precision, [[lo, hi]], reference=[0.5]
-    )
+    problem = gaussian_problem([mean], precision, [[lo, hi]], reference=[0.5])
 
-    bounded = BoundedLaplaceIntegrator(
-        box_probability_draws=500_000
-    ).integrate(problem)
+    bounded = BoundedLaplaceIntegrator(box_probability_draws=500_000).integrate(
+        problem
+    )
 
     assert bounded.logz == pytest.approx(exact, abs=3.0e-2)
     assert bounded.diagnostics["shifted_mean_outside_box"] is True
@@ -89,7 +85,11 @@ def test_bounded_laplace_is_is_exact_for_gaussian_target():
     assert result.logz == pytest.approx(
         gaussian_box_logz(precision, box_probability), abs=1.5e-2
     )
-    np.testing.assert_allclose(result.log_weights, 0.0, atol=1.0e-10)
+    np.testing.assert_allclose(
+        result.log_weights,
+        result.log_weights[0],
+        atol=1.0e-10,
+    )
     assert np.all(np.asarray(result.samples) >= lo)
     assert np.all(np.asarray(result.samples) <= hi)
 
@@ -105,9 +105,9 @@ def test_bounded_laplace_is_improves_non_gaussian_target():
         reference=jnp.zeros(1),
     )
     reference = GridIntegrator(n_nodes=513).integrate(problem).logz
-    bounded = BoundedLaplaceIntegrator(
-        box_probability_draws=200_000
-    ).integrate(problem)
+    bounded = BoundedLaplaceIntegrator(box_probability_draws=200_000).integrate(
+        problem
+    )
     corrected = BoundedLaplaceISIntegrator(
         box_probability_draws=200_000,
         n_residual_draws=512,
@@ -117,44 +117,128 @@ def test_bounded_laplace_is_improves_non_gaussian_target():
     assert corrected.logz == pytest.approx(reference, abs=6.0e-2)
 
 
-def test_bounded_laplace_is_falls_back_when_rejection_budget_is_exhausted():
+def test_bounded_laplace_is_fails_when_rejection_budget_is_exhausted():
     problem = gaussian_problem([0.0], [[1.0]], [[-0.6, 0.6]])
-    bounded = BoundedLaplaceIntegrator(
-        box_probability_draws=200_000
-    ).integrate(problem)
-    corrected = BoundedLaplaceISIntegrator(
-        box_probability_draws=200_000,
-        n_residual_draws=256,
-        max_candidate_multiplier=1.0,
-    ).integrate(problem)
-
-    assert corrected.diagnostics["residual_correction_applied"] is False
-    assert corrected.logz == pytest.approx(bounded.logz, abs=1.0e-9)
+    with pytest.raises(IntegrationFailure) as caught:
+        BoundedLaplaceISIntegrator(
+            box_probability_draws=200_000,
+            n_residual_draws=256,
+            max_candidate_multiplier=1.0,
+        ).integrate(problem)
+    assert caught.value.reason == "truncated_proposal_budget_exhausted"
 
 
-@pytest.mark.parametrize(
-    "integrator", [BoundedLaplaceIntegrator(), BoundedLaplaceISIntegrator()]
-)
-def test_bounded_laplace_integrators_require_bounds(integrator):
+def test_unbounded_laplace_bypasses_box_and_rejection_sampling(monkeypatch):
+    import marg_fast_slow.integrators.laplace as laplace_module
+
     problem = FastProblem(names=["x"], log_density=lambda x: -0.5 * x[0] ** 2)
+    monkeypatch.setattr(
+        laplace_module,
+        "estimate_gaussian_box_probability",
+        lambda **kwargs: pytest.fail("box estimator was called"),
+    )
+    monkeypatch.setattr(
+        laplace_module,
+        "_rejection_sample_truncated",
+        lambda *args, **kwargs: pytest.fail("rejection sampler was called"),
+    )
 
-    with pytest.raises(ValueError, match="requires finite bounds"):
-        integrator.integrate(problem)
+    laplace = BoundedLaplaceIntegrator().integrate(problem)
+    corrected = BoundedLaplaceISIntegrator(n_residual_draws=32).integrate(
+        problem
+    )
+
+    assert laplace.diagnostics["integration_domain"] == "unrestricted"
+    assert laplace.diagnostics["box_probability_draws"] == 0
+    assert laplace.logz_err == 0.0
+    assert corrected.samples.shape == (32, 1)
+    assert corrected.diagnostics["proposal_box_probability_draws"] == 0
+
+
+def test_unbounded_gaussian_has_gaussian_draws_and_constant_weights():
+    mean = np.array([0.4, -0.2])
+    covariance = np.array([[0.8, 0.3], [0.3, 0.5]])
+    precision = np.linalg.inv(covariance)
+    problem = gaussian_problem(mean, precision)
+    result = BoundedLaplaceISIntegrator(
+        n_residual_draws=16_384,
+        seed=17,
+    ).integrate(problem)
+
+    exact = math.log(2.0 * math.pi) + 0.5 * np.linalg.slogdet(covariance)[1]
+    assert result.logz == pytest.approx(exact, abs=1.0e-8)
+    np.testing.assert_allclose(
+        result.log_weights,
+        result.log_weights[0],
+        atol=1.0e-9,
+    )
+    np.testing.assert_allclose(np.mean(result.samples, axis=0), mean, atol=0.02)
+    np.testing.assert_allclose(
+        np.cov(np.asarray(result.samples), rowvar=False),
+        covariance,
+        atol=0.025,
+    )
+
+
+def test_scaled_bounded_proposal_uses_its_own_domain_probability():
+    mean = 0.2
+    sigma = 0.7
+    lo, hi = -0.5, 1.0
+    problem = gaussian_problem(
+        [mean],
+        [[1.0 / sigma**2]],
+        [[lo, hi]],
+    )
+    result = BoundedLaplaceISIntegrator(
+        n_residual_draws=8192,
+        box_probability_draws=200_000,
+        proposal_std_scale=1.6,
+        seed=8,
+    ).integrate(problem)
+    probability = 0.5 * (
+        math.erf((hi - mean) / (sigma * math.sqrt(2.0)))
+        - math.erf((lo - mean) / (sigma * math.sqrt(2.0)))
+    )
+    exact = gaussian_box_logz([[1.0 / sigma**2]], probability)
+
+    assert result.logz == pytest.approx(exact, abs=2.0e-2)
+    assert result.diagnostics["proposal_log_box_probability"] != pytest.approx(
+        result.diagnostics["log_box_probability"], abs=1.0e-3
+    )
+    np.testing.assert_allclose(result.covariance, [[sigma**2]], rtol=1.0e-6)
+    np.testing.assert_allclose(
+        result.proposal_covariance,
+        [[sigma**2 * 1.6**2]],
+        rtol=1.0e-6,
+    )
 
 
 @pytest.mark.parametrize(
-    "integrator", [LaplaceIntegrator(), LaplaceISIntegrator(n_draws=32)]
+    "bounds",
+    [np.array([[-np.inf, 1.0]]), np.array([[0.0, np.inf]])],
 )
-def test_unbounded_laplace_integrators_warn_and_optimize_with_bounds(
-    integrator,
-):
+def test_laplace_rejects_partially_infinite_bounds(bounds):
+    problem = gaussian_problem([0.0], [[1.0]], bounds)
+
+    with pytest.raises(ValueError, match="fully finite box"):
+        BoundedLaplaceIntegrator().integrate(problem)
+
+
+@pytest.mark.parametrize(
+    "integrator",
+    [
+        BoundedLaplaceIntegrator(),
+        BoundedLaplaceISIntegrator(n_residual_draws=32),
+    ],
+)
+def test_unified_laplace_integrators_optimize_with_bounds(integrator):
     problem = gaussian_problem([2.0], [[1.0]], [[-1.0, 1.0]])
 
-    with pytest.warns(RuntimeWarning, match="uses problem.bounds"):
-        result = integrator.integrate(problem)
+    result = integrator.integrate(problem)
 
     np.testing.assert_allclose(result.mode, [1.0], atol=1.0e-8)
     assert result.diagnostics["n_at_bound"] == 1
+    assert result.diagnostics["integration_domain"] == "finite_box"
 
 
 @pytest.mark.parametrize(
@@ -167,8 +251,8 @@ def test_laplace_is_random_panel_state(use_common_randoms, reuses_panel):
         log_density=lambda x: -0.5 * x[0] ** 2,
         reference=np.array([0.0]),
     )
-    integrator = LaplaceISIntegrator(
-        n_draws=128,
+    integrator = BoundedLaplaceISIntegrator(
+        n_residual_draws=128,
         seed=10,
         use_common_randoms=use_common_randoms,
     )
@@ -178,6 +262,21 @@ def test_laplace_is_random_panel_state(use_common_randoms, reuses_panel):
 
     assert np.array_equal(first.samples, second.samples) is reuses_panel
     np.testing.assert_array_equal(first.samples, repeated.samples)
+
+
+def test_common_random_panel_is_invalidated_when_draw_budget_changes():
+    problem = gaussian_problem([0.0], [[1.0]])
+    first = BoundedLaplaceISIntegrator(
+        n_residual_draws=32,
+        seed=10,
+    ).integrate(problem)
+    second = BoundedLaplaceISIntegrator(
+        n_residual_draws=64,
+        seed=10,
+    ).integrate(problem, state=first.state)
+
+    assert second.samples.shape == (64, 1)
+    assert second.state.metadata["is_standard_normals"].shape == (64, 1)
 
 
 def test_laplace_fit_exposes_consistent_physical_quadratic_geometry():
@@ -255,7 +354,9 @@ def test_laplace_is_raises_typed_failure_for_bad_target_density(
     )
 
     with pytest.raises(IntegrationFailure) as caught:
-        LaplaceISIntegrator(n_draws=32, seed=3).integrate(problem)
+        BoundedLaplaceISIntegrator(n_residual_draws=32, seed=3).integrate(
+            problem
+        )
     assert caught.value.reason == reason
     assert caught.value.diagnostics["n_bad_target_density"] == 1
 
@@ -271,7 +372,9 @@ def test_laplace_is_treats_negative_infinity_as_zero_weight():
         batch_log_density=batch_log_density,
         reference=np.array([0.0]),
     )
-    result = LaplaceISIntegrator(n_draws=32, seed=3).integrate(problem)
+    result = BoundedLaplaceISIntegrator(n_residual_draws=32, seed=3).integrate(
+        problem
+    )
 
     assert result.diagnostics["n_finite_weights"] == 31
     assert int(jnp.sum(jnp.isneginf(result.log_weights))) == 1
@@ -287,7 +390,9 @@ def test_laplace_is_raises_when_all_target_weights_are_zero():
     )
 
     with pytest.raises(IntegrationFailure) as caught:
-        LaplaceISIntegrator(n_draws=32, seed=3).integrate(problem)
+        BoundedLaplaceISIntegrator(n_residual_draws=32, seed=3).integrate(
+            problem
+        )
     assert caught.value.reason == "no_finite_importance_weights"
 
 
@@ -306,7 +411,9 @@ def test_laplace_is_raises_for_nonfinite_proposal_density(monkeypatch):
     )
 
     with pytest.raises(IntegrationFailure) as caught:
-        LaplaceISIntegrator(n_draws=32, seed=3).integrate(problem)
+        BoundedLaplaceISIntegrator(n_residual_draws=32, seed=3).integrate(
+            problem
+        )
     assert caught.value.reason == "nonfinite_proposal_density"
 
 
@@ -323,14 +430,19 @@ def test_laplace_is_evaluates_the_full_proposal_batch():
         batch_log_density=batch_log_density,
         reference=np.array([0.0]),
     )
-    LaplaceISIntegrator(n_draws=1000, seed=3).integrate(problem)
+    BoundedLaplaceISIntegrator(n_residual_draws=1000, seed=3).integrate(problem)
 
     assert batch_shapes == [(1000, 1)]
 
 
 def test_laplace_is_rejects_nonpositive_proposal_scale():
     with pytest.raises(ValueError, match="proposal_std_scale"):
-        LaplaceISIntegrator(proposal_std_scale=0.0)
+        BoundedLaplaceISIntegrator(proposal_std_scale=0.0)
+
+
+def test_laplace_is_rejects_a_sampling_seed_that_overlaps_other_streams():
+    with pytest.raises(ValueError, match="residual_seed"):
+        BoundedLaplaceISIntegrator(residual_seed=-1)
 
 
 def test_laplace_is_improves_skewed_one_dimensional_integral():
@@ -345,9 +457,11 @@ def test_laplace_is_improves_skewed_one_dimensional_integral():
     reference = math.log(
         quad(lambda y: math.exp(scalar_log_density(y)), -np.inf, np.inf)[0]
     )
-    laplace = LaplaceIntegrator().integrate(problem).logz
+    laplace = BoundedLaplaceIntegrator().integrate(problem).logz
     laplace_is = (
-        LaplaceISIntegrator(n_draws=16384, seed=7).integrate(problem).logz
+        BoundedLaplaceISIntegrator(n_residual_draws=16384, seed=7)
+        .integrate(problem)
+        .logz
     )
 
     assert abs(laplace_is - reference) < abs(laplace - reference)
@@ -367,7 +481,7 @@ def test_laplace_uses_fused_gradient_and_curvature_scaling():
         reference=np.array([0.0, 0.0]),
         value_and_gradient=jax.value_and_grad(log_density),
     )
-    result = LaplaceIntegrator(gtol=1e-10).integrate(problem)
+    result = BoundedLaplaceIntegrator(gtol=1e-10).integrate(problem)
 
     np.testing.assert_allclose(result.mode, mean, atol=1e-8)
     assert result.diagnostics["optimizer_used_gradient"] is True
@@ -391,7 +505,7 @@ def test_laplace_uses_explicit_problem_coordinate_scale():
         reference=jnp.zeros(2),
         coordinate_scale=scale,
     )
-    result = LaplaceIntegrator(gtol=1e-10).integrate(problem)
+    result = BoundedLaplaceIntegrator(gtol=1e-10).integrate(problem)
 
     np.testing.assert_allclose(result.mode, mean, atol=1e-7)
     np.testing.assert_allclose(result.covariance, jnp.diag(scale**2), rtol=1e-5)

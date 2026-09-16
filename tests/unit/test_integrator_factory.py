@@ -31,3 +31,9 @@ def test_build_integrator_accepts_an_instance():
 def test_invalid_integrator_configuration_is_rejected(specification, match):
     with pytest.raises((TypeError, ValueError), match=match):
         build_integrator(specification)
+
+
+@pytest.mark.parametrize("method", ["laplace", "laplace_is"])
+def test_removed_laplace_method_identifiers_are_rejected(method):
+    with pytest.raises(ValueError, match="unknown integrator"):
+        build_integrator(method)

@@ -6,12 +6,11 @@ import numpy as np
 from marg_fast_slow import (
     AnalyticGaussianIntegrator,
     BoundedLaplaceISIntegrator,
+    BoundedLaplaceIntegrator,
     GaussHermiteIntegrator,
     GaussianCovModel,
     GridIntegrator,
     IntegratorDiagnosticRecorder,
-    LaplaceIntegrator,
-    LaplaceISIntegrator,
     MarginalizedLogLikelihood,
     UniformGridIntegrator,
 )
@@ -41,12 +40,14 @@ def test_gaussian_integrators_agree_with_analytic_reference():
     unbounded = replace(problem, bounds=None)
     exact = AnalyticGaussianIntegrator().integrate(problem).logz
 
-    laplace = LaplaceIntegrator().integrate(unbounded).logz
+    laplace = BoundedLaplaceIntegrator().integrate(unbounded).logz
     gh = GaussHermiteIntegrator(n_nodes=9).integrate(unbounded).logz
     grid = GridIntegrator(n_nodes=45).integrate(problem).logz
     uniform_grid = UniformGridIntegrator(n_nodes=101).integrate(problem).logz
     laplace_is = (
-        LaplaceISIntegrator(n_draws=4096, seed=11).integrate(unbounded).logz
+        BoundedLaplaceISIntegrator(n_residual_draws=4096, seed=11)
+        .integrate(unbounded)
+        .logz
     )
 
     assert abs(laplace - exact) < 1e-7

@@ -14,8 +14,6 @@ from .base import (
 from .laplace import (
     BoundedLaplaceISIntegrator,
     BoundedLaplaceIntegrator,
-    LaplaceISIntegrator,
-    LaplaceIntegrator,
 )
 from .nested import NautilusIntegrator
 from .vegas import VegasIntegrator
@@ -26,8 +24,6 @@ _INTEGRATORS: dict[str, type[FastIntegrator]] = {
     "bounded_laplace_is": BoundedLaplaceISIntegrator,
     "gauss_hermite": GaussHermiteIntegrator,
     "grid": GridIntegrator,
-    "laplace": LaplaceIntegrator,
-    "laplace_is": LaplaceISIntegrator,
     "nautilus": NautilusIntegrator,
     "uniform_grid": UniformGridIntegrator,
     "vegas": VegasIntegrator,

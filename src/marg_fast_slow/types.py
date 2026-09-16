@@ -52,10 +52,18 @@ class FastProblem:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "names", tuple(self.names))
-        bounds = ensure_bounds(self.bounds, ndim=len(self.names)) if self.bounds is not None else None
+        bounds = (
+            ensure_bounds(self.bounds, ndim=len(self.names))
+            if self.bounds is not None
+            else None
+        )
         object.__setattr__(self, "bounds", bounds)
         if self.reference is None:
-            reference = bounds_midpoint(bounds) if bounds is not None else jnp.zeros(len(self.names))
+            reference = (
+                bounds_midpoint(bounds)
+                if bounds is not None
+                else jnp.zeros(len(self.names))
+            )
         else:
             reference = self.reference
         reference = jnp.asarray(reference, dtype=jnp.float64)
@@ -69,7 +77,11 @@ class FastProblem:
             )
             if coordinate_scale.shape != (len(self.names),):
                 raise ValueError("coordinate_scale must have shape (n_fast,)")
-            if not bool(jnp.all(jnp.isfinite(coordinate_scale) & (coordinate_scale > 0.0))):
+            if not bool(
+                jnp.all(
+                    jnp.isfinite(coordinate_scale) & (coordinate_scale > 0.0)
+                )
+            ):
                 raise ValueError("coordinate_scale must be finite and positive")
             object.__setattr__(self, "coordinate_scale", coordinate_scale)
 
@@ -116,8 +128,7 @@ class FastSlowModel(Protocol):
     slow_names: Sequence[str]
     fast_names: Sequence[str]
 
-    def freeze(self, slow_params: Array) -> FastProblem:
-        ...
+    def freeze(self, slow_params: Array) -> FastProblem: ...
 
 
 @dataclass(slots=True)
@@ -143,7 +154,11 @@ class MarginalResult:
     diagnostics: dict[str, Any] = field(default_factory=dict)
     state: IntegratorState | None = None
     mode: Array | None = None
+    # ``covariance`` describes fitted local curvature.  Importance samplers
+    # expose their actual (possibly scaled) Gaussian through
+    # ``proposal_covariance``.
     covariance: Array | None = None
+    proposal_covariance: Array | None = None
     samples: Array | None = None
     log_weights: Array | None = None
 

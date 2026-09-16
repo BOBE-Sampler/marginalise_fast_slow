@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Mapping, Sequence
 
 import jax
@@ -23,7 +23,9 @@ def ensure_bounds(bounds, ndim: int | None = None):
         elif array.shape == (2, ndim):
             result = array.T
         else:
-            raise ValueError(f"bounds shape {array.shape} is incompatible with ndim={ndim}")
+            raise ValueError(
+                f"bounds shape {array.shape} is incompatible with ndim={ndim}"
+            )
     elif array.shape[1] == 2:
         result = array
     elif array.shape[0] == 2:
@@ -31,7 +33,9 @@ def ensure_bounds(bounds, ndim: int | None = None):
     else:
         raise ValueError("bounds must have shape (n_dim, 2) or (2, n_dim)")
     if bool(jnp.any(result[:, 0] >= result[:, 1])):
-        raise ValueError("each lower bound must be strictly smaller than its upper bound")
+        raise ValueError(
+            "each lower bound must be strictly smaller than its upper bound"
+        )
     return result
 
 
@@ -46,7 +50,9 @@ def in_bounds(points, bounds):
     return jnp.all((points >= bounds[:, 0]) & (points <= bounds[:, 1]), axis=-1)
 
 
-def bounds_from_mapping(names: Sequence[str], bounds: Mapping[str, tuple[float, float]]):
+def bounds_from_mapping(
+    names: Sequence[str], bounds: Mapping[str, tuple[float, float]]
+):
     return ensure_bounds([bounds[name] for name in names], ndim=len(names))
 
 
@@ -127,7 +133,9 @@ def regularise_hessian_precision(
         floor = max(float(absolute_floor), relative_value, condition_floor)
         diagonal = np.maximum(np.abs(np.diag(matrix)), floor)
         if not np.any(diagonal > floor):
-            diagonal = np.full(matrix.shape[0], spectral_scale, dtype=np.float64)
+            diagonal = np.full(
+                matrix.shape[0], spectral_scale, dtype=np.float64
+            )
             diagonal = np.maximum(diagonal, floor)
         regularised_precision = np.diag(diagonal)
         n_floored = matrix.shape[0]
@@ -190,7 +198,11 @@ def covariance_diagnostics(covariance) -> dict[str, float]:
     return {
         "cov_min_eig": float(np.min(eig)),
         "cov_max_eig": float(np.max(eig)),
-        "cov_condition": float(np.max(eig) / np.min(eig)) if np.min(eig) > 0 else float("inf"),
+        "cov_condition": (
+            float(np.max(eig) / np.min(eig))
+            if np.min(eig) > 0
+            else float("inf")
+        ),
     }
 
 
@@ -211,14 +223,62 @@ def gaussian_logpdf(points, mean, covariance):
 class GaussianProposal:
     mean: object
     covariance: object
+    precision_cholesky: object | None = None
+    _cholesky: object = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.mean = jnp.asarray(self.mean, dtype=jnp.float64)
         self.covariance = jnp.asarray(self.covariance, dtype=jnp.float64)
+        if self.mean.ndim != 1:
+            raise ValueError("proposal mean must be one-dimensional")
+        if self.covariance.shape != (len(self.mean), len(self.mean)):
+            raise ValueError("proposal covariance has an incompatible shape")
+        covariance = symmetrise(np.asarray(self.covariance, dtype=float))
+        if not np.all(np.isfinite(covariance)):
+            raise ValueError("proposal covariance contains non-finite values")
+        if self.precision_cholesky is not None:
+            precision_cholesky = np.asarray(
+                self.precision_cholesky, dtype=float
+            )
+            if precision_cholesky.shape != covariance.shape:
+                raise ValueError(
+                    "proposal precision Cholesky has an incompatible shape"
+                )
+            if not np.all(np.isfinite(precision_cholesky)) or np.any(
+                np.diag(precision_cholesky) <= 0.0
+            ):
+                raise ValueError(
+                    "proposal precision Cholesky must be finite with a "
+                    "positive diagonal"
+                )
+            precision = precision_cholesky @ precision_cholesky.T
+            covariance = symmetrise(np.linalg.inv(precision))
+            self.covariance = jnp.asarray(covariance, dtype=jnp.float64)
+            self.precision_cholesky = jnp.asarray(
+                precision_cholesky, dtype=jnp.float64
+            )
+            self._cholesky = jnp.empty((0, 0), dtype=jnp.float64)
+            return
+        try:
+            cholesky = np.linalg.cholesky(covariance)
+        except np.linalg.LinAlgError as error:
+            raise ValueError(
+                "proposal covariance must be positive definite"
+            ) from error
+        self.covariance = jnp.asarray(covariance, dtype=jnp.float64)
+        self._cholesky = jnp.asarray(cholesky, dtype=jnp.float64)
 
     def standard_to_physical(self, standard_normals):
-        chol, _ = cholesky_with_jitter(self.covariance)
-        return self.mean + jnp.asarray(standard_normals) @ jnp.asarray(chol).T
+        standard_normals = jnp.asarray(standard_normals, dtype=jnp.float64)
+        if self.precision_cholesky is not None:
+            solved = jax.scipy.linalg.solve_triangular(
+                self.precision_cholesky,
+                standard_normals.T,
+                lower=True,
+                trans=1,
+            )
+            return self.mean + solved.T
+        return self.mean + standard_normals @ self._cholesky.T
 
     def sample(self, key, n_draws: int):
         standard_normals = jax.random.normal(
@@ -228,7 +288,30 @@ class GaussianProposal:
         return self.standard_to_physical(standard_normals), standard_normals
 
     def log_prob(self, points):
-        return gaussian_logpdf(points, self.mean, self.covariance)
+        points = jnp.atleast_2d(jnp.asarray(points, dtype=jnp.float64))
+        difference = points - self.mean
+        if self.precision_cholesky is not None:
+            whitened = difference @ self.precision_cholesky
+            quadratic = jnp.sum(whitened**2, axis=1)
+            logdet_precision_half = jnp.sum(
+                jnp.log(jnp.diag(self.precision_cholesky))
+            )
+            return (
+                -0.5 * len(self.mean) * jnp.log(2.0 * jnp.pi)
+                + logdet_precision_half
+                - 0.5 * quadratic
+            )
+        whitened = jax.scipy.linalg.solve_triangular(
+            self._cholesky,
+            difference.T,
+            lower=True,
+        ).T
+        quadratic = jnp.sum(whitened**2, axis=1)
+        logdet = 2.0 * jnp.sum(jnp.log(jnp.diag(self._cholesky)))
+        return -0.5 * (
+            len(self.mean) * jnp.log(2.0 * jnp.pi) + logdet + quadratic
+        )
+
 
 def normalised_log_weights(log_weights):
     log_weights = jnp.asarray(log_weights, dtype=float)
