@@ -22,7 +22,9 @@ distributions, CAMB settings, and fast-integrator configuration.
 | `Clipy_Planck_nnu_yhe_marginalized.yaml` | LCDM + `nnu` + `YHe` |
 | `Clipy_Planck_nrun_nrunrun_marginalized.yaml` | LCDM + `nrun` + `nrunrun` |
 | `run_bobe.py` | runs BOBE from any of the six YAMLs |
+| `run_bobe_covariance_rotation.py` | runs the selected extended models with an LCDM-informed GP-kernel rotation |
 | `plot.ipynb` | compares a saved slow posterior with its Planck chain |
+| `plot_rotation.ipynb` | compares objective-evaluation counts across rotation strategies and seeds |
 | `resample_fast.py` | recovers the conditional nuisance posterior |
 
 ## Likelihood structure
@@ -183,6 +185,93 @@ By default the GetDist result root is `results/<YAML stem>`. The runner accepts
 `--output-dir`, `--name`, `--resume`, `--seed`, `--n-cobaya-init`,
 `--n-sobol-init`, `--min-evals`, and `--max-evals`. BOBE does not use the YAML's
 Cobaya `sampler` or `output` blocks.
+
+### LCDM covariance rotation
+
+To run the `nrun+nrunrun` or `Neff+mnu` analysis with an adaptive GP-kernel
+rotation, pass its YAML to the runner in the `cosmo` conda environment:
+
+```bash
+conda run -n cosmo python run_bobe_covariance_rotation.py \
+  Clipy_Planck_nrun_nrunrun_marginalized.yaml
+conda run -n cosmo python run_bobe_covariance_rotation.py \
+  Clipy_Planck_nnu_mnu_marginalized.yaml
+```
+
+The script computes the weighted physical-space covariance from
+`results/Clipy_Planck_LCDM_marginalized`, matching columns by parameter name
+rather than assuming chain order. BOBE converts that initial six-dimensional
+covariance separately to each model's unit-hypercube coordinates. Once
+`min_evals` has been reached and the acquisition value crosses the update
+threshold, the first update learns a covariance over all sampled dimensions,
+including the extension parameters.
+Later updates also require the configured iteration gap, an improved
+acquisition value, and a symmetric-Gaussian-KL change. Outputs are written
+below `results/adaptive_kernel_rotation/`, so they do not replace either the
+original or earlier static-rotation runs.
+
+The adaptive controls are `--rotation-acq-threshold` (otherwise BOBE's
+dimension-based default), `--rotation-update-step`,
+`--rotation-max-updates`, and `--rotation-kl-threshold`. Setting
+`--rotation-max-updates 0` retains only the initial static rotation.
+
+To omit the LCDM covariance and start from an identity kernel transform, pass
+`--no-initial-covariance`. The first accepted adaptive update then learns the
+covariance of all sampled parameters. Standalone outputs use the separate
+`results/adaptive_kernel_rotation_no_initial_covariance/` directory by default.
+
+Inspect a setup without starting the likelihood with `--dry-run`, and continue
+an existing checkpoint with `--resume`. For example:
+
+```bash
+conda run -n cosmo python run_bobe_covariance_rotation.py \
+  Clipy_Planck_nnu_mnu_marginalized.yaml --dry-run
+```
+
+### Extended-model seed comparison
+
+Pass any extended-model YAML to run a paired comparison with the script's fixed
+BOBE seeds. For example:
+
+```bash
+./run_rotation_seed_comparison.sh \
+  Clipy_Planck_nrun_nrunrun_marginalized.yaml
+./run_rotation_seed_comparison.sh \
+  Clipy_Planck_nnu_mnu_marginalized.yaml
+```
+
+For every seed the script runs the original kernel, a static LCDM rotation,
+an adaptive rotation initialized from LCDM, and an adaptive rotation initialized
+from identity. All four use the same initialization counts, convergence settings,
+evaluation limit, and BOBE random seed. The static case uses
+`--rotation-max-updates 0`, so it shares the adaptive implementation and differs
+only by disabling rotation updates. Results are kept under `original/`,
+`rotation/`, `adaptive_kernel_rotation/`, and
+`adaptive_kernel_rotation_no_initial_covariance/` within
+`results/<model>_seed_comparison/`. Individual logs and one tab-separated
+manifest are written alongside them.
+
+For `nrun_nrunrun`, a fifth static run uses the full eight-dimensional weighted
+covariance from `results/Clipy_Planck_nrun_nrunrun_marginalized`. Its results
+are stored under `rotation_lcdm_nrun_nrunrun/`, and the manifest contains all
+five methods. Other extended models retain the four compatible methods.
+
+The YAML filename determines both the comparison directory and every BOBE run
+name. For example, `Clipy_Planck_nnu_mnu_marginalized.yaml` writes below
+`results/nnu_mnu_seed_comparison/` using roots such as
+`Clipy_Planck_nnu_mnu_seed_11`; it cannot overwrite the `nrun_nrunrun` study.
+To plot a study, open `plot_rotation.ipynb`, set `MODEL` in its configuration
+cell to the corresponding model key (for example, `"nnu_mnu"`), and rerun the
+notebook. Methods without results are omitted, and output PDFs are saved inside
+that model's seed-comparison directory.
+
+The script refuses to overwrite existing checkpoints. After an interruption,
+continue incomplete runs by passing the same YAML with `--resume`:
+
+```bash
+./run_rotation_seed_comparison.sh \
+  Clipy_Planck_nnu_mnu_marginalized.yaml --resume
+```
 
 ## Plot slow posteriors
 

@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 from typing import Sequence
 
+from _resume_guard import converged_summary_path
+
 HERE = Path(__file__).resolve().parent
 DEFAULT_OUTPUT_DIR = HERE / "results"
 
@@ -89,6 +91,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     run_name = args.name or args.yaml.stem
     output_dir = args.output_dir.expanduser().resolve()
     resume_root = output_dir / run_name
+
+    if args.resume:
+        summary_path = converged_summary_path(resume_root)
+        if summary_path is not None:
+            print(f"Already converged according to {summary_path}")
+            print("Skipping BOBE initialization and BO loop.")
+            return 0
 
     os.environ.setdefault(
         "XLA_FLAGS",
