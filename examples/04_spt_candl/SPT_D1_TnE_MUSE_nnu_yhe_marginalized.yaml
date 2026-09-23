@@ -68,22 +68,22 @@ theory:
 
 params:
   omegabh2:
-    prior: {min: 0.0209892044588, max: 0.0237416685375}
+    prior: {min: 0.020163465235172, max: 0.0245674077610708}
     ref: {dist: norm, loc: 0.0223654364981214, scale: 0.0001376232039343355}
     proposal: 0.0001
     latex: \Omega_b h^2
   omegach2:
-    prior: {min: 0.0833458559383, max: 0.156736303234}
+    prior: {min: 0.061328721749695, max: 0.178753437422093}
     ref: {dist: norm, loc: 0.120041079585894, scale: 0.00366952236476244}
     proposal: 0.003
     latex: \Omega_c h^2
   theta_s_100:
-    prior: {min: 1.03603537201, max: 1.04822243222}
+    prior: {min: 1.03237925394194, max: 1.05187855028296}
     ref: {dist: norm, loc: 1.04212890211245, scale: 0.00060935301065701995}
     proposal: 0.0004
     latex: 100\theta_s
   logA:
-    prior: {min: 2.96247154829, max: 3.14924100787}
+    prior: {min: 2.90644071041094, max: 3.2052718457402}
     ref: {dist: norm, loc: 3.05585627807557, scale: 0.0093384729790392494}
     proposal: 0.01
     drop: true
@@ -92,7 +92,7 @@ params:
     value: "lambda logA: 1e-10*np.exp(logA)"
     latex: A_s
   ns:
-    prior: {min: 0.857103782287, max: 1.06713437624}
+    prior: {min: 0.794094604100644, max: 1.13014355442968}
     ref: {dist: norm, loc: 0.96211907926516, scale: 0.010501529697782249}
     proposal: 0.01
     latex: n_s
@@ -102,14 +102,16 @@ params:
     proposal: 0.003
     latex: \tau
   YHe:
-    prior: {min: 0.10, max: 0.442861297716}
+    # The nominal +/- 8 sigma interval is truncated to the released bounds.
+    prior: {min: 0.10, max: 0.50}
     ref: {dist: norm, loc: 0.268554509129698, scale: 0.01743067885859555}
     proposal: 0.01
     latex: Y_{\rm He}
   # Match the standalone SPT example: one massive species is kept fixed and
   # the sampled public coordinate is translated to CLASS's massless N_ur.
   Neff:
-    prior: {min: 2.00, max: 5.63786463119}
+    # The nominal +/- 8 sigma interval is truncated to the released bounds.
+    prior: {min: 2.00, max: 6.00}
     ref: {dist: norm, loc: 2.96736854353277, scale: 0.26704960876594452}
     proposal: 0.1
     drop: true

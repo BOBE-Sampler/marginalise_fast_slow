@@ -77,22 +77,22 @@ theory:
 
 params:
   omegabh2:
-    prior: {min: 0.0211393600859, max: 0.0232953387515}
+    prior: {min: 0.0204925664862224, max: 0.0239421323512012}
     ref: {dist: norm, loc: 0.0222173494187118, scale: 0.00010779893328058649}
     proposal: 0.0001
     latex: \Omega_b h^2
   omegach2:
-    prior: {min: 0.113010460857, max: 0.128803311223}
+    prior: {min: 0.108272605747587, max: 0.133541166332311}
     ref: {dist: norm, loc: 0.120906886039949, scale: 0.00078964251827259998}
     proposal: 0.001
     latex: \Omega_c h^2
   theta_s_100:
-    prior: {min: 1.03876523876, max: 1.04463332329}
+    prior: {min: 1.03700481340271, max: 1.04639374865463}
     ref: {dist: norm, loc: 1.04169928102867, scale: 0.00029340422662250699}
     proposal: 0.0004
     latex: 100\theta_s
   logA:
-    prior: {min: 2.98196832356, max: 3.12747070206}
+    prior: {min: 2.93831761000252, max: 3.17112141561624}
     ref: {dist: norm, loc: 3.05471951280938, scale: 0.0072751189254290499}
     proposal: 0.01
     drop: true
@@ -101,7 +101,7 @@ params:
     value: "lambda logA: 1e-10*np.exp(logA)"
     latex: A_s
   ns:
-    prior: {min: 0.887091003542, max: 1.01179857022}
+    prior: {min: 0.849678733539571, max: 1.04921084021941}
     ref: {dist: norm, loc: 0.949444786879489, scale: 0.0062353783337449004}
     proposal: 0.005
     latex: n_s

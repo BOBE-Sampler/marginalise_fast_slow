@@ -15,8 +15,10 @@ blocks, and the fast-integrator settings.
 | File | Purpose |
 |---|---|
 | [`SPT_D1_TnE_MUSE_marginalized.yaml`](SPT_D1_TnE_MUSE_marginalized.yaml) | Six-parameter LCDM model |
+| [`SPT_D1_TnE_MUSE_BAODR2_marginalized.yaml`](SPT_D1_TnE_MUSE_BAODR2_marginalized.yaml) | Six-parameter LCDM model with DESI DR2 BAO |
 | [`SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml`](SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml) | Eight-parameter LCDM + `Neff` + `YHe` model |
-| [`run_bobe.py`](run_bobe.py) | Runs BOBE from either Cobaya YAML |
+| [`SPT_D1_TnE_MUSE_BAODR2_me_omk_marginalized.yaml`](SPT_D1_TnE_MUSE_BAODR2_me_omk_marginalized.yaml) | Eight-parameter LCDM + `varying_me` + `Omega_k` model with DESI DR2 BAO |
+| [`run_bobe.py`](run_bobe.py) | Runs BOBE from any of the Cobaya YAMLs |
 | [`plot.ipynb`](plot.ipynb) | Compares a saved BOBE posterior with the corresponding released reference chain |
 
 ## Likelihood structure
@@ -80,9 +82,14 @@ CLASS supplies lensed TT/TE/EE spectra to candl and the lensing-potential
 spectrum to MUSE. Both YAMLs sample `omegabh2`, `omegach2`, `theta_s_100`,
 `logA`, `ns`, and `tau`; `As` is derived from `logA`.
 
-The extended YAML also samples `YHe` and `Neff`. It keeps one massive neutrino
+The `nnu_yhe` YAML also samples `YHe` and `Neff`. It keeps one massive neutrino
 with mass 0.06 eV and maps the sampled total effective species coordinate to
 CLASS using `N_ur = Neff - 1`.
+
+The `me_omk` YAML instead samples `varying_me` and `Omega_k`, enables CLASS's
+instantaneous varying-fundamental-constants treatment with transition redshift
+50, and adds the Cobaya `bao.desi_dr2` likelihood. Its reference is the released
+SPT-lite + MUSE + DESI DR2 chain.
 
 ## Fast integration
 
@@ -160,8 +167,11 @@ corresponding released chain. Its `scale` is half the marginal standard
 deviation, narrowing initialization while keeping the same center:
 
 - LCDM: `chains/LCDM/S1920lite_MPP_No_OLE/CLASS.*.txt`
+- LCDM + DESI DR2: `chains/LCDM/S1920lite_MPP_BAODR2_No_OLE/CLASS.*.txt`
 - LCDM + `Neff` + `YHe`:
   `chains/Neff_Yp/S1920lite_MPP_No_OLE/CLASS.*.txt`
+- LCDM + `varying_me` + `Omega_k` + DESI DR2:
+  `chains/Me_Omk/S1920lite_MPP_BAODR2_No_OLE/CLASS.*.txt`
 
 These `ref` entries control initialization only. They are independent
 one-dimensional distributions, not scientific priors and not a correlated
@@ -202,7 +212,9 @@ From this directory, either model can be run directly:
 
 ```bash
 cobaya-run SPT_D1_TnE_MUSE_marginalized.yaml
+cobaya-run SPT_D1_TnE_MUSE_BAODR2_marginalized.yaml
 cobaya-run SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml
+cobaya-run SPT_D1_TnE_MUSE_BAODR2_me_omk_marginalized.yaml
 ```
 
 For these runs, Cobaya reads the `sampler` block and writes to the path in the
@@ -214,7 +226,9 @@ Pass either YAML to the single runner:
 
 ```bash
 python run_bobe.py SPT_D1_TnE_MUSE_marginalized.yaml
+python run_bobe.py SPT_D1_TnE_MUSE_BAODR2_marginalized.yaml
 python run_bobe.py SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml
+python run_bobe.py SPT_D1_TnE_MUSE_BAODR2_me_omk_marginalized.yaml
 ```
 
 `run_bobe.py` passes the YAML path to `BOBE(loglikelihood=...)`. The sampled
@@ -243,7 +257,7 @@ Use `python run_bobe.py --help` for defaults. BOBE does not use the YAML
 ## Plot the result
 
 Open `plot.ipynb` from either this directory or the package repository root.
-Set `MODEL` to `"lcdm"` or `"nnu_yhe"`. The notebook loads the BOBE chain from
+Set `MODEL` to `"lcdm"`, `"lcdm_bao"`, `"nnu_yhe"`, or `"me_omk"`. The notebook loads the BOBE chain from
 `results/<YAML stem>` and compares it with the matching released MCMC chain,
 discarding 30% of the latter as burn-in. It saves the triangle plot beside the
 BOBE result as `<run name>_vs_reference.pdf`.

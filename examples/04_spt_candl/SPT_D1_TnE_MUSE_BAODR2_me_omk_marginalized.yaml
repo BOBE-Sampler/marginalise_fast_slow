@@ -1,0 +1,138 @@
+# Slow-only SPT-3G D1 T&E + MUSE + DESI DR2 likelihood for LCDM with
+# curvature and a varying early-time electron mass. The 43 primary-SPT
+# nuisance parameters are integrated inside the likelihood.
+
+likelihood:
+  marg_fast_slow.cobaya_likelihoods.CandlSPTMarginalized:
+    data_set_file: spt_candl_data.SPT3G_D1_TnE_multifreq
+    fast_parameter_preset: spt3g_d1_tne
+    external_prior_parameters: [tau]
+    normalization: normalized
+    batch_size: 512
+    diagnostics:
+      path: results/SPT_D1_TnE_MUSE_BAODR2_me_omk_marginalized_integrator_diagnostics.jsonl
+      overwrite: true
+    integrator:
+      method: bounded_laplace_is
+      options:
+        n_residual_draws: 2048
+        max_candidate_multiplier: 2000.0
+        box_probability_draws: 131072
+        seed: 42
+        residual_seed: 42
+        use_common_randoms: true
+        maxiter: 2000
+        maxcor: 43
+        hessian_floor: 1.0e-4
+        hessian_relative_floor: 1.0e-4
+        ftol: 1.0e-9
+        gtol: 1.0e-8
+
+  marg_fast_slow.cobaya_likelihoods.Muse3GLikelihood:
+    components: ["ϕϕ"]
+
+  bao.desi_dr2: null
+
+theory:
+  classy:
+    ignore_obsolete: true
+    extra_args:
+      output: tCl,pCl,lCl
+      non linear: halofit
+      lensing: "yes"
+      l_max_scalars: 6000
+      compute damping scale: "yes"
+      N_ncdm: 1
+      m_ncdm: 0.06
+      N_ur: 2.0308
+      deg_ncdm: 1
+      accurate_lensing: 1
+      delta_l_max: 1800
+      hyper_flat_approximation_nu: 7000.0
+      hyper_sampling_flat: 32.0
+      l_linstep: 20
+      l_logstep: 1.025
+      l_max_g: 40
+      l_max_ncdm: 30
+      l_max_pol_g: 60
+      l_max_ur: 35
+      l_switch_limber: 30.0
+      perturbations_sampling_stepsize: 0.05
+      radiation_streaming_approximation: 2
+      radiation_streaming_trigger_tau_over_tau_k: 240.0
+      start_large_k_at_tau_h_over_tau_k: 0.05
+      start_small_k_at_tau_c_over_tau_h: 0.0004
+      start_sources_at_tau_c_over_tau_h: 0.006
+      tight_coupling_trigger_tau_c_over_tau_h: 0.005
+      tight_coupling_trigger_tau_c_over_tau_k: 0.008
+      tol_ncdm_synchronous: 1.0e-6
+      transfer_neglect_delta_k_S_e: 0.17
+      transfer_neglect_delta_k_S_t0: 0.17
+      transfer_neglect_delta_k_S_t1: 0.05
+      transfer_neglect_delta_k_S_t2: 0.17
+      ur_fluid_approximation: 2
+      ur_fluid_trigger_tau_over_tau_k: 130.0
+      varying_fundamental_constants: instantaneous
+      varying_transition_redshift: 50
+
+params:
+  omegabh2:
+    prior: {min: 0.0172287720592786, max: 0.0278856006947036}
+    ref: {dist: norm, loc: 0.0225571863769911, scale: 0.00033302589485703}
+    proposal: 0.0003
+    latex: \Omega_b h^2
+  omegach2:
+    prior: {min: 0.0861255029865786, max: 0.159985900522551}
+    ref: {dist: norm, loc: 0.123055701754565, scale: 0.00230813742299915}
+    proposal: 0.002
+    latex: \Omega_c h^2
+  theta_s_100:
+    prior: {min: 1.03207900875958, max: 1.05138910148226}
+    ref: {dist: norm, loc: 1.04173405512092, scale: 0.000603440397583957}
+    proposal: 0.0006
+    latex: 100\theta_s
+  logA:
+    prior: {min: 2.82285503678108, max: 3.28968681756526}
+    ref: {dist: norm, loc: 3.05627092717317, scale: 0.0145884931495058}
+    proposal: 0.01
+    drop: true
+    latex: \ln(10^{10} A_s)
+  As:
+    value: "lambda logA: 1e-10*np.exp(logA)"
+    latex: A_s
+  ns:
+    prior: {min: 0.741631724554648, max: 1.15706591136124}
+    ref: {dist: norm, loc: 0.949348817957946, scale: 0.0129823183377061}
+    proposal: 0.01
+    latex: n_s
+  tau:
+    prior: {dist: norm, loc: 0.051, scale: 0.006}
+    ref: {dist: norm, loc: 0.0506903121276952, scale: 0.00591015391913552}
+    proposal: 0.003
+    latex: \tau
+  Omega_k:
+    # The +8 sigma edge lies just above the released analysis bound of 0.05.
+    prior: {min: -0.0496293405247786, max: 0.05}
+    ref: {dist: norm, loc: 0.000366822816770562, scale: 0.00312476020884682}
+    proposal: 0.003
+    latex: \Omega_k
+  varying_me:
+    prior: {min: 0.837577490479074, max: 1.19253557095741}
+    ref: {dist: norm, loc: 1.01505653071824, scale: 0.0110924400149479}
+    proposal: 0.01
+    latex: m_e/m_{e,0}
+  H0:
+    latex: H_0
+  Omega_m:
+    latex: \Omega_m
+  YHe:
+    latex: Y_p
+
+sampler:
+  mcmc:
+    Rminus1_stop: 0.03
+    Rminus1_cl_stop: 0.2
+    proposal_scale: 1.9
+
+output: chains/spt_d1_tne_muse_baodr2_me_omk_marginalized
+timing: true

@@ -1,0 +1,135 @@
+# Slow-only SPT-3G D1 T&E + MUSE + DESI DR2 likelihood for LCDM. The 43
+# primary-SPT nuisance parameters are integrated inside CandlSPTMarginalized
+# and must not appear in this top-level params block.
+
+likelihood:
+  marg_fast_slow.cobaya_likelihoods.CandlSPTMarginalized:
+    data_set_file: spt_candl_data.SPT3G_D1_TnE_multifreq
+    fast_parameter_preset: spt3g_d1_tne
+    external_prior_parameters: [tau]
+    normalization: normalized
+    batch_size: 512
+    diagnostics:
+      path: results/SPT_D1_TnE_MUSE_BAODR2_marginalized_integrator_diagnostics.jsonl
+      overwrite: true
+    integrator:
+      method: bounded_laplace_is
+      options:
+        n_residual_draws: 2048
+        max_candidate_multiplier: 2000.0
+        box_probability_draws: 131072
+        seed: 42
+        residual_seed: 42
+        use_common_randoms: true
+        maxiter: 2000
+        maxcor: 43
+        hessian_floor: 1.0e-4
+        hessian_relative_floor: 1.0e-4
+        ftol: 1.0e-9
+        gtol: 1.0e-8
+
+  # MUSE has no explicit fast nuisance parameters, so its likelihood factors
+  # out of the primary-SPT nuisance integral and remains a normal Cobaya block.
+  marg_fast_slow.cobaya_likelihoods.Muse3GLikelihood:
+    components: ["ϕϕ"]
+
+  bao.desi_dr2: null
+
+theory:
+  classy:
+    # The standalone example currently supports CLASS 3.2; remove this switch
+    # when using a version new enough for the installed Cobaya release.
+    ignore_obsolete: true
+    extra_args:
+      output: tCl,pCl,lCl
+      non linear: halofit
+      lensing: "yes"
+      l_max_scalars: 6000
+      compute damping scale: "yes"
+      N_ncdm: 1
+      m_ncdm: 0.06
+      deg_ncdm: 1
+      N_ur: 2.0308
+      accurate_lensing: 1
+      delta_l_max: 1800
+      hyper_flat_approximation_nu: 7000.0
+      hyper_sampling_flat: 32.0
+      l_linstep: 20
+      l_logstep: 1.025
+      l_max_g: 40
+      l_max_ncdm: 30
+      l_max_pol_g: 60
+      l_max_ur: 35
+      l_switch_limber: 30.0
+      perturbations_sampling_stepsize: 0.05
+      radiation_streaming_approximation: 2
+      radiation_streaming_trigger_tau_over_tau_k: 240.0
+      start_large_k_at_tau_h_over_tau_k: 0.05
+      start_small_k_at_tau_c_over_tau_h: 0.0004
+      start_sources_at_tau_c_over_tau_h: 0.006
+      tight_coupling_trigger_tau_c_over_tau_h: 0.005
+      tight_coupling_trigger_tau_c_over_tau_k: 0.008
+      tol_ncdm_synchronous: 1.0e-6
+      transfer_neglect_delta_k_S_e: 0.17
+      transfer_neglect_delta_k_S_t0: 0.17
+      transfer_neglect_delta_k_S_t1: 0.05
+      transfer_neglect_delta_k_S_t2: 0.17
+      ur_fluid_approximation: 2
+      ur_fluid_trigger_tau_over_tau_k: 130.0
+
+params:
+  # These bounds are the SPT-lite + MUSE + DESI DR2 LCDM posterior mean
+  # +/- 8 sigma after discarding the first 30% of the released chain.
+  omegabh2:
+    prior: {min: 0.020464612117623, max: 0.0238991709123602}
+    ref: {dist: norm, loc: 0.0221818915149916, scale: 0.000107329962335535}
+    proposal: 0.0001
+    latex: \Omega_b h^2
+  omegach2:
+    prior: {min: 0.111222840473573, max: 0.123762468721547}
+    ref: {dist: norm, loc: 0.11749265459756, scale: 0.000391863382749175}
+    proposal: 0.001
+    latex: \Omega_c h^2
+  theta_s_100:
+    prior: {min: 1.03780499347842, max: 1.04673150305458}
+    ref: {dist: norm, loc: 1.0422682482665, scale: 0.000278953424255297}
+    proposal: 0.0004
+    latex: 100\theta_s
+  logA:
+    prior: {min: 2.95450596582961, max: 3.17854853028723}
+    ref: {dist: norm, loc: 3.06652724805842, scale: 0.00700133013930068}
+    proposal: 0.01
+    drop: true
+    latex: \ln(10^{10} A_s)
+  As:
+    value: "lambda logA: 1e-10*np.exp(logA)"
+    latex: A_s
+  ns:
+    prior: {min: 0.84907236988129, max: 1.04959894144178}
+    ref: {dist: norm, loc: 0.949335655661535, scale: 0.0062664553612653}
+    proposal: 0.005
+    latex: n_s
+  # This replaces candl's internal unnormalised tau quadratic. Keeping it here
+  # gives Cobaya and BOBE ownership of the normalized slow prior.
+  tau:
+    prior: {dist: norm, loc: 0.051, scale: 0.006}
+    ref: {dist: norm, loc: 0.0559407969336603, scale: 0.00279888883197163}
+    proposal: 0.003
+    latex: \tau
+  H0:
+    latex: H_0
+  Omega_m:
+    latex: \Omega_m
+  YHe:
+    latex: Y_p
+  sigma8:
+    latex: \sigma_8
+
+sampler:
+  mcmc:
+    Rminus1_stop: 0.03
+    Rminus1_cl_stop: 0.2
+    proposal_scale: 1.9
+
+output: chains/spt_d1_tne_muse_baodr2_marginalized
+timing: true
