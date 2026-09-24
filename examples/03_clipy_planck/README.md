@@ -9,7 +9,8 @@ cosmological parameters.
 
 The same YAML files can be run directly by Cobaya or supplied to the single
 BOBE runner. Each file contains its cosmological model, priors, initialization
-distributions, CAMB settings, and fast-integrator configuration.
+distributions and CAMB settings; the likelihood supplies its fast-integrator
+default.
 
 ## Files
 
@@ -57,34 +58,18 @@ fixed, and joint-prior definitions.
 
 ## Fast integration
 
-Every YAML configures the fast integral in the likelihood block:
-
-```yaml
-    batch_size: 256
-    integrator:
-      method: bounded_laplace_is
-      options:
-        n_residual_draws: 2048
-        max_candidate_multiplier: 2000.0
-        box_probability_draws: 131072
-        seed: 42
-        residual_seed: 42
-        use_common_randoms: true
-        maxiter: 2000
-        maxcor: 10
-        hessian_floor: 1.0e-4
-        hessian_relative_floor: 1.0e-4
-        ftol: 1.0e-12
-        gtol: 1.0e-7
-```
+`ClipyPlanckMarginalized` defaults to the tuned `bounded_laplace_is`
+configuration, so the YAMLs omit a duplicate integrator block. An explicit
+`integrator` mapping replaces that class default rather than merging with it;
+include any tuned options you want to retain when overriding it.
 
 At each cosmology, bounded L-BFGS-B starts from the physical nuisance reference
 in the Planck preset. The optimizer coordinates are scaled from the local
 diagonal Hessian at that point. The Hessian at the fitted mode defines the
 truncated Gaussian proposal, and residual importance sampling corrects the
 Laplace approximation. There is no chain covariance or stored preconditioner.
-Set `coordinate_scale: false` in the integrator options to disable automatic
-coordinate scaling.
+An explicit integrator override can set `coordinate_scale: false` to disable
+automatic coordinate scaling.
 
 Clipy supplies native JAX values, gradients, Hessians, and batched evaluations.
 Fixed seeds and common random numbers make repeated likelihood evaluations
@@ -219,7 +204,7 @@ The runs execute serially. Each has a separate result root under
 `results/all_seed_runs/<model>/` and a separate log under
 `results/all_seed_runs/logs/`. Existing results are never overwritten by
 default; use `--resume` to continue checkpoints. The script passes each seed
-to BOBE but leaves the YAML's fixed fast-integrator seeds unchanged, and uses
+to BOBE but leaves the likelihood's fixed fast-integrator seeds unchanged, and uses
 the regular `run_bobe.py` settings, including its SVM classifier.
 
 ## Plot slow posteriors

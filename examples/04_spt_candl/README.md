@@ -8,7 +8,7 @@ second, ordinary Cobaya likelihood in the same model.
 
 The same YAML file can be evaluated by Cobaya or supplied to BOBE. It contains
 the theory calculation, cosmological parameters and priors, both likelihood
-blocks, and the fast-integrator settings.
+blocks; the marginalized likelihood supplies its fast-integrator default.
 
 ## Files
 
@@ -93,33 +93,17 @@ SPT-lite + MUSE + DESI DR2 chain.
 
 ## Fast integration
 
-The integrator is configured entirely inside the marginalized likelihood
-block:
-
-```yaml
-    batch_size: 512
-    integrator:
-      method: bounded_laplace_is
-      options:
-        n_residual_draws: 2048
-        box_probability_draws: 131072
-        seed: 42
-        residual_seed: 42
-        use_common_randoms: true
-        maxiter: 2000
-        maxcor: 43
-        hessian_floor: 1.0e-4
-        hessian_relative_floor: 1.0e-4
-        ftol: 1.0e-9
-        gtol: 1.0e-8
-```
+`CandlSPTMarginalized` defaults to the tuned `bounded_laplace_is`
+configuration, so the YAMLs omit a duplicate integrator block. An explicit
+`integrator` mapping replaces that class default rather than merging with it;
+include any tuned options you want to retain when overriding it.
 
 At each cosmological point, bounded L-BFGS-B starts at the preset fast
 reference point and finds the conditional nuisance mode. By default,
 `coordinate_scale: true` rescales the optimizer coordinates using the local
 diagonal Hessian at that reference point. There is no stored preconditioner
-matrix; `maxcor` is the L-BFGS memory size. Set `coordinate_scale: false` in
-the integrator options to disable the automatic scaling.
+matrix; `maxcor` is the L-BFGS memory size. An explicit integrator override
+can set `coordinate_scale: false` to disable the automatic scaling.
 
 The Hessian at the fitted mode defines a Gaussian Laplace proposal, truncated
 to the nuisance bounds. `bounded_laplace_is` then applies an importance-sampling
@@ -128,9 +112,8 @@ evaluations at the same cosmological point deterministic. Each likelihood
 evaluation starts from the configured fast reference rather than reusing an
 optimizer state from a preceding cosmological point.
 
-The integrator method and its `options` are read by the serializable
-integrator factory. Other registered methods can be selected in the same
-block, although the supplied settings are tuned for `bounded_laplace_is`.
+An explicit integrator override is read by the serializable integrator
+factory, which also supports other registered methods.
 
 ## Integrator diagnostics
 

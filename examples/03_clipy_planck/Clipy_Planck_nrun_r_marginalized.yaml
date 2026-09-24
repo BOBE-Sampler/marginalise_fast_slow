@@ -5,21 +5,6 @@ likelihood:
     preset: planck_2018_plik_ttteee_lowl_lowe
     normalization: normalized
     batch_size: 256
-    integrator:
-      method: bounded_laplace_is
-      options:
-        n_residual_draws: 2048
-        max_candidate_multiplier: 2000.0
-        box_probability_draws: 131072
-        seed: 42
-        residual_seed: 42
-        use_common_randoms: true
-        maxiter: 2000
-        maxcor: 10
-        hessian_floor: 1.0e-4
-        hessian_relative_floor: 1.0e-4
-        ftol: 1.0e-12
-        gtol: 1.0e-7
 
 theory:
   camb:

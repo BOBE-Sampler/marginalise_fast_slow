@@ -12,21 +12,6 @@ likelihood:
     diagnostics:
       path: results/SPT_D1_TnE_MUSE_marginalized_integrator_diagnostics.jsonl
       overwrite: true
-    integrator:
-      method: bounded_laplace_is
-      options:
-        n_residual_draws: 2048
-        max_candidate_multiplier: 2000.0
-        box_probability_draws: 131072
-        seed: 42
-        residual_seed: 42
-        use_common_randoms: true
-        maxiter: 2000
-        maxcor: 43
-        hessian_floor: 1.0e-4
-        hessian_relative_floor: 1.0e-4
-        ftol: 1.0e-9
-        gtol: 1.0e-8
 
   # MUSE has no explicit fast nuisance parameters, so its likelihood factors
   # out of the primary-SPT nuisance integral and remains a normal Cobaya block.
