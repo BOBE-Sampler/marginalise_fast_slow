@@ -1,0 +1,179 @@
+# w0wa CMB-SPA + DESI DR2: full multifrequency SPT-3G D1 T&E (with its 43
+# nuisance parameters marginalised), MUSE lensing, Planck + ACT primary CMB,
+# joint ACT DR6 + Planck PR4 lensing, and DESI BAO.
+
+likelihood:
+  marg_fast_slow.cobaya_likelihoods.CandlSPTMarginalized:
+    data_set_file: spt_candl_data.SPT3G_D1_TnE_multifreq
+    fast_parameter_preset: spt3g_d1_tne
+    external_prior_parameters: [tau]
+    normalization: normalized
+    batch_size: 512
+    diagnostics:
+      path: results/SPT_D1_TnE_MUSE_PACT_BAODR2_w0wa_marginalized_integrator_diagnostics.jsonl
+      overwrite: true
+
+  # Load MUSE through its released Cobaya likelihood, as in the reference run.
+  muse3glike.cobaya.spt3g_2yr_delensed_ee_optimal_pp_muse:
+    components: ["ϕϕ"]
+
+  bao.desi_dr2: null
+
+  # This variant already combines ACT DR6 and Planck PR4 lensing.
+  act_dr6_lenslike.ACTDR6LensLike:
+    lens_only: false
+    lmax: 4000
+    stop_at_error: true
+    variant: actplanck_baseline
+
+  planck_2018_lowl.TT: null
+
+  # Planck Plik-lite has its foregrounds marginalised. The cuts follow the
+  # released CMB-SPA combination. A_planck is tied to ACT's A_act below.
+  act_dr6_cmbonly.PlanckActCut:
+    dataset_params:
+      use_cl: tt te ee
+      lmin_cuts: 0 0 0
+      lmax_cuts: 1000 600 600
+    params:
+      A_planck:
+        value: "lambda A_act: A_act"
+        latex: A_{\\rm planck}
+
+  act_dr6_cmbonly.ACTDR6CMBonly:
+    ell_cuts:
+      TT: [600, 8500]
+      TE: [600, 8500]
+      EE: [600, 8500]
+    input_file: dr6_data_cmbonly.fits
+    lmax_theory: 9500
+    params:
+      A_act:
+        prior: {min: 0.5, max: 1.5}
+        ref: {dist: norm, loc: 1.000583586340360, scale: 0.001071402939507}
+        proposal: 0.003
+        latex: A_{\\rm ACT}
+      P_act:
+        prior: {min: 0.9, max: 1.1}
+        ref: {dist: norm, loc: 1.002159851345734, scale: 0.001248404035721}
+        proposal: 0.01
+        latex: p_{\\rm ACT}
+
+# Apply the common ACT/Planck calibration prior exactly once.
+prior:
+  cal_dip_prior: "lambda A_act: stats.norm.logpdf(A_act, loc=1.0, scale=0.003)"
+  prior_w_total: "lambda w0_fld, wa_fld: -np.inf if (w0_fld + wa_fld > 0.0) else 0.0"
+
+theory:
+  classy:
+    # The standalone example currently supports CLASS 3.2; remove this switch
+    # when using a version new enough for the installed Cobaya release.
+    ignore_obsolete: true
+    extra_args:
+      output: tCl,pCl,lCl,mPk
+      non linear: halofit
+      lensing: "yes"
+      l_max_scalars: 9500
+      compute damping scale: "yes"
+      N_ncdm: 1
+      m_ncdm: 0.06
+      deg_ncdm: 1
+      N_ur: 2.0308
+      Omega_Lambda: 0
+      use_ppf: "yes"
+      fluid_equation_of_state: CLP
+      P_k_max_h/Mpc: 100.0
+      accurate_lensing: 1
+      delta_l_max: 1800
+      hyper_flat_approximation_nu: 7000.0
+      hyper_sampling_flat: 32.0
+      l_linstep: 20
+      l_logstep: 1.025
+      l_max_g: 40
+      l_max_ncdm: 30
+      l_max_pol_g: 60
+      l_max_ur: 35
+      l_switch_limber: 30.0
+      perturbations_sampling_stepsize: 0.05
+      radiation_streaming_approximation: 2
+      radiation_streaming_trigger_tau_over_tau_k: 240.0
+      start_large_k_at_tau_h_over_tau_k: 0.05
+      start_small_k_at_tau_c_over_tau_h: 0.0004
+      start_sources_at_tau_c_over_tau_h: 0.006
+      tight_coupling_trigger_tau_c_over_tau_h: 0.005
+      tight_coupling_trigger_tau_c_over_tau_k: 0.008
+      tol_ncdm_synchronous: 1.0e-6
+      transfer_neglect_delta_k_S_e: 0.17
+      transfer_neglect_delta_k_S_t0: 0.17
+      transfer_neglect_delta_k_S_t1: 0.05
+      transfer_neglect_delta_k_S_t2: 0.17
+      ur_fluid_approximation: 2
+      ur_fluid_trigger_tau_over_tau_k: 130.0
+
+params:
+  # Refs are weighted mean and half-standard-deviation of the corrected
+  # CMB-SPA + DESI w0wa chain after 30% burn-in. The five common flat prior
+  # boxes use the LCDM chain mean +/- 7.5 LCDM standard deviations.
+  omegabh2:
+    prior: {min: 0.0217956255111243, max: 0.02316033530484}
+    ref: {dist: norm, loc: 0.022415446867646, scale: 0.000047007321066}
+    proposal: 0.0001
+    latex: \Omega_b h^2
+  omegach2:
+    prior: {min: 0.113571827382919, max: 0.122598986043081}
+    ref: {dist: norm, loc: 0.119742954940887, scale: 0.000365555971801}
+    proposal: 0.001
+    latex: \Omega_c h^2
+  theta_s_100:
+    prior: {min: 1.04012263519734, max: 1.04345855960543}
+    ref: {dist: norm, loc: 1.041646735786846, scale: 0.000111518833038}
+    proposal: 0.0004
+    latex: 100\theta_s
+  logA:
+    prior: {min: 2.98781508840481, max: 3.12928829209089}
+    ref: {dist: norm, loc: 3.043545975260895, scale: 0.004931964157287}
+    proposal: 0.01
+    drop: true
+    latex: \ln(10^{10} A_s)
+  As:
+    value: "lambda logA: 1e-10*np.exp(logA)"
+    latex: A_s
+  ns:
+    prior: {min: 0.951422405063751, max: 0.993749999518143}
+    ref: {dist: norm, loc: 0.969151185710918, scale: 0.001484750284875}
+    proposal: 0.005
+    latex: n_s
+  # Candl's internal tau prior is removed; this is the reference Gaussian.
+  tau:
+    prior: {dist: norm, loc: 0.051, scale: 0.006}
+    ref: {dist: norm, loc: 0.054035672040651, scale: 0.002650378253981}
+    proposal: 0.003
+    latex: \tau
+  # +/-10 reference sigmas exceed the released hard bounds for both w values.
+  w0_fld:
+    prior: {min: -2.0, max: 1.0}
+    ref: {dist: norm, loc: -0.395380331293199, scale: 0.097867486307779}
+    proposal: 0.086823105
+    latex: w_0
+  wa_fld:
+    prior: {min: -3.0, max: 2.0}
+    ref: {dist: norm, loc: -1.817356722317130, scale: 0.274801448256316}
+    proposal: 0.250903075
+    latex: w_a
+  H0:
+    latex: H_0
+  Omega_m:
+    latex: \Omega_m
+  YHe:
+    latex: Y_p
+  sigma8:
+    latex: \sigma_8
+
+sampler:
+  mcmc:
+    Rminus1_stop: 0.03
+    Rminus1_cl_stop: 0.2
+    proposal_scale: 1.9
+
+output: chains/spt_d1_tne_muse_pact_baodr2_w0wa_marginalized
+timing: true

@@ -16,10 +16,37 @@ blocks; the marginalized likelihood supplies its fast-integrator default.
 |---|---|
 | [`SPT_D1_TnE_MUSE_marginalized.yaml`](SPT_D1_TnE_MUSE_marginalized.yaml) | Six-parameter LCDM model |
 | [`SPT_D1_TnE_MUSE_BAODR2_marginalized.yaml`](SPT_D1_TnE_MUSE_BAODR2_marginalized.yaml) | Six-parameter LCDM model with DESI DR2 BAO |
+| [`SPT_D1_TnE_MUSE_PACT_BAODR2_marginalized.yaml`](SPT_D1_TnE_MUSE_PACT_BAODR2_marginalized.yaml) | LCDM CMB-SPA + DESI DR2 BAO, with the full multifrequency SPT likelihood |
+| [`SPT_D1_TnE_MUSE_PACT_BAODR2_w0wa_marginalized.yaml`](SPT_D1_TnE_MUSE_PACT_BAODR2_w0wa_marginalized.yaml) | w0wa CMB-SPA + DESI DR2 BAO, with the full multifrequency SPT likelihood |
 | [`SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml`](SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml) | Eight-parameter LCDM + `Neff` + `YHe` model |
 | [`SPT_D1_TnE_MUSE_BAODR2_me_omk_marginalized.yaml`](SPT_D1_TnE_MUSE_BAODR2_me_omk_marginalized.yaml) | Eight-parameter LCDM + `varying_me` + `Omega_k` model with DESI DR2 BAO |
 | [`run_bobe.py`](run_bobe.py) | Runs BOBE from any of the Cobaya YAMLs |
 | [`plot.ipynb`](plot.ipynb) | Compares a saved BOBE posterior with the corresponding released reference chain |
+
+The CMB-SPA + DESI YAML adds Planck low-ell TT, cut Planck Plik-lite TT/TE/EE,
+ACT DR6 CMB-only TT/TE/EE, and the joint ACT DR6 + Planck PR4 lensing
+likelihood to the full SPT + MUSE + DESI model. It uses the corrected reference
+combination's multipole cuts and ties Planck's `A_planck` calibration to
+ACT's `A_act`, with one Gaussian calibration prior. MUSE is loaded directly through
+the released `muse3glike.cobaya` adapter, while the SPT multifrequency nuisance
+parameters remain inside `CandlSPTMarginalized`.
+
+The LCDM and w0wa CMB-SPA YAMLs use Gaussian `ref` distributions centered at
+the weighted means of their respective corrected reference chains, with widths
+equal to half the weighted standard deviations after 30% burn-in. These `ref`
+distributions initialize sampling. Both models use the same flat prior boxes
+for their five shared LCDM parameters other than tau, centered on the LCDM
+reference-chain means with a half-width of 7.5 LCDM standard deviations. Tau
+keeps the reference Gaussian prior directly, with no hard box. The w0wa parameter
+boxes retain the released hard bounds because their nominal ten-sigma ranges
+would exceed those bounds; the joint `w0_fld + wa_fld <= 0` prior also remains.
+
+These additional YAMLs require `act_dr6_cmbonly`, `act_dr6_lenslike`, and their
+dependencies in the Python environment. The `actplanck_baseline` lensing
+variant already includes Planck PR4 lensing, so no separate Planck lensing
+likelihood is needed. Their reference chains used the SPT-lite likelihood;
+replacing that with the full nuisance-marginalised SPT likelihood is an
+intentional difference.
 
 ## Likelihood structure
 
@@ -70,11 +97,10 @@ constants out. `logz_offset` can add an explicit constant to either result.
 
 ### MUSE lensing likelihood
 
-`Muse3GLikelihood` wraps the released `muse3glike` likelihood and returns a
-Python scalar compatible with Cobaya. The YAMLs select only its `ϕϕ`
-component. Because MUSE has no parameter in the 43-dimensional candl nuisance
-space, its log likelihood is evaluated as a separate Cobaya term and added to
-the marginalised primary-SPT result.
+The YAMLs load `muse3glike.cobaya.spt3g_2yr_delensed_ee_optimal_pp_muse`
+directly and select only its `ϕϕ` component, as in the reference analysis.
+MUSE has no parameter in the 43-dimensional candl nuisance space. Cobaya
+evaluates it as a separate likelihood term alongside marginalised SPT.
 
 ### Theory and sampled parameters
 
@@ -181,9 +207,15 @@ To run BOBE as well:
 pip install -e '.[bobe,cobaya,spt]'
 ```
 
-The `spt` extra installs candl, the SPT candl data package, CLASS, and the
-released MUSE likelihood. The plotting notebook additionally requires
-GetDist and Matplotlib:
+The `spt` extra installs candl, the SPT candl data package, and CLASS.
+The MUSE likelihood used by these examples is installed separately from its
+release archive:
+
+```bash
+pip install 'muse3glike @ https://lambda.gsfc.nasa.gov/data/suborbital/SPT/muse_3g_like_march_2025.zip#subdirectory=muse_3g_like_march_2025'
+```
+
+The plotting notebook additionally requires GetDist and Matplotlib:
 
 ```bash
 pip install getdist matplotlib
@@ -196,6 +228,8 @@ From this directory, either model can be run directly:
 ```bash
 cobaya-run SPT_D1_TnE_MUSE_marginalized.yaml
 cobaya-run SPT_D1_TnE_MUSE_BAODR2_marginalized.yaml
+cobaya-run SPT_D1_TnE_MUSE_PACT_BAODR2_marginalized.yaml
+cobaya-run SPT_D1_TnE_MUSE_PACT_BAODR2_w0wa_marginalized.yaml
 cobaya-run SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml
 cobaya-run SPT_D1_TnE_MUSE_BAODR2_me_omk_marginalized.yaml
 ```
@@ -210,6 +244,8 @@ Pass either YAML to the single runner:
 ```bash
 python run_bobe.py SPT_D1_TnE_MUSE_marginalized.yaml
 python run_bobe.py SPT_D1_TnE_MUSE_BAODR2_marginalized.yaml
+python run_bobe.py SPT_D1_TnE_MUSE_PACT_BAODR2_marginalized.yaml
+python run_bobe.py SPT_D1_TnE_MUSE_PACT_BAODR2_w0wa_marginalized.yaml
 python run_bobe.py SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml
 python run_bobe.py SPT_D1_TnE_MUSE_BAODR2_me_omk_marginalized.yaml
 ```
@@ -240,10 +276,13 @@ Use `python run_bobe.py --help` for defaults. BOBE does not use the YAML
 ## Plot the result
 
 Open `plot.ipynb` from either this directory or the package repository root.
-Set `MODEL` to `"lcdm"`, `"lcdm_bao"`, `"nnu_yhe"`, or `"me_omk"`. The notebook loads the BOBE chain from
-`results/<YAML stem>` and compares it with the matching released MCMC chain,
-discarding 30% of the latter as burn-in. It saves the triangle plot beside the
-BOBE result as `<run name>_vs_reference.pdf`.
+Set `MODEL` to `"lcdm"`, `"lcdm_bao"`, `"lcdm_spa_bao"`, `"nnu_yhe"`, or
+`"me_omk_bao"`. The notebook loads the BOBE chain from `results/<YAML stem>`
+and compares it with the matching released MCMC chain, discarding 30% of the
+latter as burn-in. The `lcdm_spa_bao` comparison uses the corrected CMB-SPA +
+DESI chain and plots the two sampled ACT/Planck calibration parameters as well
+as the six cosmological parameters. It saves the triangle plot beside the BOBE
+result as `<run name>_vs_reference.pdf`.
 
 If BOBE was run with `--output-dir` or `--name`, update `BOBE_ROOT` or the
 corresponding `MODELS[MODEL]["result"]` entry in the notebook before plotting.

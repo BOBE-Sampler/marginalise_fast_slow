@@ -9,10 +9,7 @@ from scipy.integrate import quad
 
 pytest.importorskip("cobaya")
 
-from marg_fast_slow.cobaya_likelihoods import (  # noqa: E402
-    CandlSPTMarginalized,
-    Muse3GLikelihood,
-)
+from marg_fast_slow.cobaya_likelihoods import CandlSPTMarginalized  # noqa: E402
 
 
 class _FakePrior:
@@ -151,32 +148,3 @@ def test_fast_configuration_must_match_candl(fake_candl):
     }
     with pytest.raises(ValueError, match="does not match candl"):
         CandlSPTMarginalized(info)
-
-
-def test_muse_adapter_always_returns_a_python_scalar(monkeypatch):
-    class FakeMuse:
-        BPWF = {"ℓ": np.arange(1, 4)}
-
-        def __init__(self, filename, components):
-            self.filename = filename
-            self.components = components
-
-        def loglike(self, inputs):
-            return jnp.asarray(-jnp.sum(inputs["ϕϕ"]))
-
-    muse3glike = ModuleType("muse3glike")
-    muse3glike.spt3g_2yr_delensed_ee_optimal_pp_muse = FakeMuse
-    monkeypatch.setitem(sys.modules, "muse3glike", muse3glike)
-
-    class Provider:
-        def get_Cl(self, *, ell_factor):
-            assert ell_factor is False
-            return {"pp": jnp.arange(5.0)}
-
-    likelihood = Muse3GLikelihood({"components": ["ϕϕ"]})
-    likelihood.provider = Provider()
-    assert likelihood.get_requirements() == {
-        "unlensed_Cl": {"ee": 5_000},
-        "Cl": {"pp": 3_000},
-    }
-    assert type(likelihood.logp()) is float

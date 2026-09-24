@@ -55,8 +55,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="resume the matching checkpoint in the output directory",
     )
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--n-cobaya-init", type=int, default=4)
-    parser.add_argument("--n-sobol-init", type=int, default=8)
+    parser.add_argument("--n-cobaya-init", type=int, default=8)
+    parser.add_argument("--n-sobol-init", type=int, default=16)
     parser.add_argument("--min-evals", type=int, default=50)
     parser.add_argument("--max-evals", type=int, default=500)
     return parser
