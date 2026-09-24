@@ -17,11 +17,10 @@ distributions, CAMB settings, and fast-integrator configuration.
 |---|---|
 | `Clipy_Planck_LCDM_marginalized.yaml` | six-parameter LCDM |
 | `Clipy_Planck_omegak_marginalized.yaml` | LCDM + `omk` |
-| `Clipy_Planck_nnu_mnu_marginalized.yaml` | LCDM + `nnu` + `mnu` |
-| `Clipy_Planck_nnu_nrun_marginalized.yaml` | LCDM + `nnu` + `nrun` |
-| `Clipy_Planck_nnu_yhe_marginalized.yaml` | LCDM + `nnu` + `YHe` |
 | `Clipy_Planck_nrun_nrunrun_marginalized.yaml` | LCDM + `nrun` + `nrunrun` |
-| `run_bobe.py` | runs BOBE from any of the six YAMLs |
+| `Clipy_Planck_nrun_r_marginalized.yaml` | LCDM + `nrun` + `r` |
+| `run_bobe.py` | runs BOBE from any model YAML |
+| `run_all_seeds.sh` | runs its selected YAMLs at five BOBE seeds |
 | `plot.ipynb` | compares a saved slow posterior with its Planck chain |
 | `resample_fast.py` | recovers the conditional nuisance posterior |
 
@@ -126,20 +125,46 @@ The supplied LCDM YAML enables recording at
 Each sampled cosmological parameter has its scientific prior under `prior` and
 a separate Gaussian initialization distribution under `ref`. For every model,
 the `ref.loc` values are the weighted marginal means of that model's matching
-released Planck chain after discarding the first 30 percent. The `ref.scale`
+released Planck chain. The `ref.scale`
 values are half the corresponding marginal standard deviations, giving tighter
 initialization distributions while preserving their centers. Thus an extended
 model uses its own reference distribution, including for the six shared LCDM
 parameters.
 
-In the three `nnu` models, every sampled parameter prior spans eight reference
-standard deviations on either side of that model's own `ref.loc`. Physical
-lower bounds are retained where needed, so the `mnu` prior starts at zero.
+The sampled cosmological priors are uniform intervals centered on reference
+chain means with a half-width of ten marginal standard deviations. To keep
+the common LCDM prior identical for model comparison, all eight YAMLs use the
+LCDM reference chain's mean and standard deviation for their shared
+parameters. Each extended parameter uses its own model's reference chain.
+The YAML statistics use the complete reference chains; the plotting notebook
+discards the first 30 percent of each chain. Intervals
+are clipped to the corresponding PLA hard bounds where necessary, so they
+are narrower than the original PLA priors:
+
+| Parameter | Prior |
+|---|---|
+| `ombh2` | `[0.02087179, 0.02384771]` |
+| `omch2` | `[0.10653889, 0.13386158]` |
+| `theta_MC_100` | `[1.03780816, 1.04399899]` |
+| `tau` | `[0.01, 0.13319369]` |
+| `ns` | `[0.92117631, 1.00853858]` |
+| `logA` | `[2.88560764, 3.20386280]` |
+
+The extended-parameter bounds are specified in each YAML. The physical or PLA
+lower bound are still kept e.g.`r` at zero.
+
 
 These reference distributions affect initialization only; they are not added
 to the posterior. Their numbers are stored in the YAML, so reference-chain
 files are not required to evaluate a likelihood. BOBE uses them for the
 Cobaya-drawn initial points requested by `--n-cobaya-init`.
+
+The `nrun_r` model follows the PLA `base_nrun_r` tensor convention: both
+primordial pivots are 0.05 Mpc^-1, `r` is non-negative, and CAMB's default
+`nt=None` applies inflation consistency to the tensor tilt and running. Its
+`r` prior is clipped at zero and extends to ten reference standard deviations
+above the mean. The chosen joint bounds retain all weighted samples in the
+released `base_nrun_r` TTTEEE+lowT+lowE chain.
 
 ## Installation and Planck data
 
@@ -165,7 +190,6 @@ Run any YAML directly, for example:
 
 ```bash
 cobaya-run Clipy_Planck_LCDM_marginalized.yaml
-cobaya-run Clipy_Planck_nnu_mnu_marginalized.yaml
 ```
 
 Cobaya uses the YAML's `sampler` and `output` blocks.
@@ -176,7 +200,6 @@ Pass the same YAML to the one runner:
 
 ```bash
 python run_bobe.py Clipy_Planck_LCDM_marginalized.yaml
-python run_bobe.py Clipy_Planck_nnu_mnu_marginalized.yaml
 ```
 
 By default the GetDist result root is `results/<YAML stem>`. The runner accepts
@@ -184,14 +207,34 @@ By default the GetDist result root is `results/<YAML stem>`. The runner accepts
 `--n-sobol-init`, `--min-evals`, and `--max-evals`. BOBE does not use the YAML's
 Cobaya `sampler` or `output` blocks.
 
+To run the models selected in the script at seeds 11, 23, 42, 71, and 101,
+activate the `cosmo` environment and run:
+
+```bash
+bash run_all_seeds.sh --dry-run
+bash run_all_seeds.sh
+```
+
+The runs execute serially. Each has a separate result root under
+`results/all_seed_runs/<model>/` and a separate log under
+`results/all_seed_runs/logs/`. Existing results are never overwritten by
+default; use `--resume` to continue checkpoints. The script passes each seed
+to BOBE but leaves the YAML's fixed fast-integrator seeds unchanged, and uses
+the regular `run_bobe.py` settings, including its SVM classifier.
+
 ## Plot slow posteriors
 
 Open `plot.ipynb` from this directory or the package repository root and set
-`MODEL` to `lcdm`, `omegak`, `nnu_mnu`, `nnu_nrun`, `nnu_yhe`, or
-`nrun_nrunrun`. The notebook reads `results/<YAML stem>`, loads the corresponding
+`MODEL` to `lcdm`, `omegak`,`nrun_nrunrun`, or `nrun_r`. 
+The notebook reads `results/<YAML stem>`, loads the corresponding
 released chain with 30 percent burn-in, verifies that every requested slow
 parameter exists, and plots all sampled slow parameters. It writes
 `<result>_vs_reference.pdf` beside the BOBE chain.
+
+Before loading the selected chains, the notebook prints a per-model summary
+table with mean and median runtime, objective-evaluation count, and logZ. It
+uses only summaries under `results/all_seed_runs`, omitting models with no
+seed summaries; the table shows the number of summaries in each row.
 
 After nuisance recovery, the final notebook cells also compare the recovered
 chain with the same reference. They write fast-only and full joint PDFs named

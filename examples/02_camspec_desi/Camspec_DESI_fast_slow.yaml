@@ -5,9 +5,6 @@ theory:
       halofit_version: mead
       bbn_predictor: PArthENoPE_880.2_standard.dat
       lens_potential_accuracy: 1
-      num_massive_neutrinos: 1
-      nnu: 3.044
-      dark_energy_model: 'fluid'
 likelihood:
   planck_NPIPE_highl_CamSpec.TTTEEE: null
   bao.desi_dr2.desi_bao_all: null
