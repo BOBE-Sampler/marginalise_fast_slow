@@ -9,7 +9,7 @@ likelihood:
     normalization: normalized
     batch_size: 512
 
-  marg_fast_slow.cobaya_likelihoods.Muse3GLikelihood:
+  muse3glike.cobaya.spt3g_2yr_delensed_ee_optimal_pp_muse:
     components: ["ϕϕ"]
 
 theory:

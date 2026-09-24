@@ -299,7 +299,7 @@ class CandlSPTMarginalized(Likelihood):
     The fast parameters are private configuration, not Cobaya parameters. The
     class requests CMB spectra from Cobaya's outer theory provider, constructs
     the 43-dimensional conditional, and returns its prior-normalised integral.
-    Slow-only likelihoods such as MUSE should be separate likelihood entries.
+    Other slow-only likelihoods should be separate Cobaya entries.
     """
 
     data_set_file: Any = "spt_candl_data.SPT3G_D1_TnE_multifreq"
@@ -590,62 +590,7 @@ class CandlSPTMarginalized(Likelihood):
         return logz
 
 
-class Muse3GLikelihood(Likelihood):
-    """Thin Cobaya adapter for the released MUSE likelihood.
-
-    This mirrors ``muse3glike.cobaya`` but guarantees a Python ``float``
-    return. Some JAX/Cobaya combinations otherwise expose a scalar JAX array
-    whose ``__len__`` attribute makes Cobaya index a zero-dimensional value.
-    """
-
-    filename: str | None = None
-    components: Sequence[str] = ("ϕϕ",)
-
-    def initialize(self) -> None:
-        try:
-            import muse3glike
-        except ImportError as error:
-            raise ImportError(
-                "Muse3GLikelihood requires the official muse3glike package. "
-                "Install this package with `pip install .[cobaya,spt]`."
-            ) from error
-        if isinstance(self.components, str):
-            self.components = (self.components,)
-        else:
-            self.components = tuple(self.components)
-        self.muse_like = muse3glike.spt3g_2yr_delensed_ee_optimal_pp_muse(
-            filename=self.filename,
-            components=list(self.components),
-        )
-
-    def get_requirements(self):
-        # Retain the upstream wrapper's unlensed-EE request. Its authors note
-        # that Cobaya may otherwise fail while finding a starting point, even
-        # for a phi-phi-only likelihood.
-        requirements = {"unlensed_Cl": {"ee": 5_000}}
-        if "ϕϕ" in self.components:
-            requirements["Cl"] = {"pp": 3_000}
-        return requirements
-
-    def logp(self, _derived=None, **params_values):
-        del _derived, params_values
-        ell_min = int(self.muse_like.BPWF["ℓ"][0])
-        ell_max = int(self.muse_like.BPWF["ℓ"][-1])
-        ell_slice = slice(ell_min, ell_max + 1)
-        inputs = {}
-        if "EE" in self.components:
-            inputs["EE"] = self.provider.get_unlensed_Cl(ell_factor=False)[
-                "ee"
-            ][ell_slice]
-        if "ϕϕ" in self.components:
-            inputs["ϕϕ"] = self.provider.get_Cl(ell_factor=False)["pp"][
-                ell_slice
-            ]
-        return float(self.muse_like.loglike(inputs))
-
-
 __all__ = [
     "CandlSPTMarginalized",
-    "Muse3GLikelihood",
     "SPT3G_D1_TNE_FAST_PARAMETERS",
 ]

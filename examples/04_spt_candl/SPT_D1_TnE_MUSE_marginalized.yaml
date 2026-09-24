@@ -13,9 +13,8 @@ likelihood:
       path: results/SPT_D1_TnE_MUSE_marginalized_integrator_diagnostics.jsonl
       overwrite: true
 
-  # MUSE has no explicit fast nuisance parameters, so its likelihood factors
-  # out of the primary-SPT nuisance integral and remains a normal Cobaya block.
-  marg_fast_slow.cobaya_likelihoods.Muse3GLikelihood:
+  # MUSE uses the released Cobaya adapter and is separate from SPT marginalisation.
+  muse3glike.cobaya.spt3g_2yr_delensed_ee_optimal_pp_muse:
     components: ["ϕϕ"]
 
 theory:

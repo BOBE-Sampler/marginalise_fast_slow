@@ -13,7 +13,7 @@ likelihood:
       path: results/SPT_D1_TnE_MUSE_BAODR2_me_omk_marginalized_integrator_diagnostics.jsonl
       overwrite: true
 
-  marg_fast_slow.cobaya_likelihoods.Muse3GLikelihood:
+  muse3glike.cobaya.spt3g_2yr_delensed_ee_optimal_pp_muse:
     components: ["ϕϕ"]
 
   bao.desi_dr2: null
