@@ -22,6 +22,7 @@ blocks; the marginalized likelihood supplies its fast-integrator default.
 | [`SPT_D1_TnE_MUSE_BAODR2_me_omk_marginalized.yaml`](SPT_D1_TnE_MUSE_BAODR2_me_omk_marginalized.yaml) | Eight-parameter LCDM + `varying_me` + `Omega_k` model with DESI DR2 BAO |
 | [`run_bobe.py`](run_bobe.py) | Runs BOBE from any of the Cobaya YAMLs |
 | [`plot.ipynb`](plot.ipynb) | Compares a saved BOBE posterior with the corresponding released reference chain |
+| [`compare_act_planck_integrators.py`](compare_act_planck_integrators.py) | Compares joint ACT/Planck quadrature and Nautilus at one cosmology |
 
 The CMB-SPA + DESI YAML adds Planck low-ell TT, cut Planck Plik-lite TT/TE/EE,
 ACT DR6 CMB-only TT/TE/EE, and the joint ACT DR6 + Planck PR4 lensing
@@ -49,6 +50,18 @@ replacing that with the full nuisance-marginalised SPT likelihood is an
 intentional difference.
 
 ## Likelihood structure
+
+### Joint ACT/Planck calibration component
+
+`ACTPlanckJointMarginalized` combines ACT DR6 CMB-only, cut Planck
+Plik-lite, and Planck low-ell TT with the shared `A_act = A_planck`
+calibration. Its private fast parameters are `A_act` and `P_act`. It defaults
+to the generic `GridIntegrator` with deterministic 64-by-256 quadrature,
+placing the `A_act` nodes at quantiles of the Gaussian calibration prior.
+The integrator can be
+overridden through its `integrator` option. The current CMB-SPA YAMLs still
+use the three separate native Cobaya likelihoods; the joint component is
+available for a later switch.
 
 ### Primary SPT likelihood
 
@@ -276,12 +289,12 @@ Use `python run_bobe.py --help` for defaults. BOBE does not use the YAML
 ## Plot the result
 
 Open `plot.ipynb` from either this directory or the package repository root.
-Set `MODEL` to `"lcdm"`, `"lcdm_bao"`, `"lcdm_spa_bao"`, `"nnu_yhe"`, or
-`"me_omk_bao"`. The notebook loads the BOBE chain from `results/<YAML stem>`
+Set `MODEL` to `"lcdm"`, `"lcdm_bao"`, `"lcdm_spa_bao"`, `"w0wa_spa_bao"`,
+`"nnu_yhe"`, or `"me_omk_bao"`. The notebook loads the BOBE chain from `results/<YAML stem>`
 and compares it with the matching released MCMC chain, discarding 30% of the
-latter as burn-in. The `lcdm_spa_bao` comparison uses the corrected CMB-SPA +
-DESI chain and plots the two sampled ACT/Planck calibration parameters as well
-as the six cosmological parameters. It saves the triangle plot beside the BOBE
+latter as burn-in. Every comparison plots cosmological parameters only,
+including `lcdm_spa_bao`, regardless of which nuisance parameters the chains
+contain. It saves the triangle plot beside the BOBE
 result as `<run name>_vs_reference.pdf`.
 
 If BOBE was run with `--output-dir` or `--name`, update `BOBE_ROOT` or the

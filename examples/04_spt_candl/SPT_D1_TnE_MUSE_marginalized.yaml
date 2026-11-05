@@ -19,8 +19,7 @@ likelihood:
 
 theory:
   classy:
-    # The standalone example currently supports CLASS 3.2; remove this switch
-    # when using a version new enough for the installed Cobaya release.
+    path: '/Users/amk_1/cosmocodes/class_public' 
     ignore_obsolete: true
     extra_args:
       output: tCl,pCl,lCl

@@ -3,15 +3,23 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable, Sequence
 import itertools
+import math
 
 import jax.numpy as jnp
+import numpy as np
 from jax.scipy.special import logsumexp
 from numpy.polynomial.hermite_e import hermegauss
 from numpy.polynomial.legendre import leggauss
 
 from marg_fast_slow.optimization import fit_laplace
-from marg_fast_slow.types import FastProblem, IntegratorState, MarginalResult
+from marg_fast_slow.types import (
+    FastProblem,
+    IntegrationFailure,
+    IntegratorState,
+    MarginalResult,
+)
 from marg_fast_slow.utils import cholesky_with_jitter
 
 
@@ -33,13 +41,29 @@ class FastIntegrator(ABC):
 
 
 class GridIntegrator(FastIntegrator):
-    """Low-dimensional tensor-product Gauss-Legendre integrator."""
+    """Tensor quadrature with optional problem-dependent physical-axis grids.
+
+    A custom ``grid`` returns one ``(nodes, log_weights)`` pair per fast
+    parameter. Weights integrate over the physical coordinates; the integrator
+    forms their tensor product and evaluates the density once per grid point.
+    """
 
     method = "grid"
 
-    def __init__(self, n_nodes: int = 33, max_evals: int = 1_000_000) -> None:
+    def __init__(
+        self,
+        n_nodes: int = 33,
+        max_evals: int = 1_000_000,
+        grid: (
+            Callable[[FastProblem], Sequence[tuple[np.ndarray, np.ndarray]]]
+            | None
+        ) = None,
+    ) -> None:
         self.n_nodes = int(n_nodes)
         self.max_evals = int(max_evals)
+        self.grid = grid
+        if self.n_nodes < 1 or self.max_evals < 1:
+            raise ValueError("n_nodes and max_evals must be positive")
 
     def integrate(
         self,
@@ -56,33 +80,82 @@ class GridIntegrator(FastIntegrator):
                 state=state,
             )
 
-        n_evals = self.n_nodes**problem.dim
+        if self.grid is None:
+            nodes, weights = leggauss(self.n_nodes)
+            axes = []
+            for lo, hi in np.asarray(problem.bounds):
+                half = 0.5 * (hi - lo)
+                mid = 0.5 * (hi + lo)
+                axes.append(
+                    (mid + half * nodes, np.log(weights) + np.log(half))
+                )
+        else:
+            axes = list(self.grid(problem))
+            if len(axes) != problem.dim:
+                raise ValueError(
+                    "custom grid must provide one axis per fast parameter"
+                )
+
+        grid_axes = []
+        log_weight_axes = []
+        for index, (nodes, log_weights) in enumerate(axes):
+            nodes = np.asarray(nodes, dtype=float)
+            log_weights = np.asarray(log_weights, dtype=float)
+            if (
+                nodes.ndim != 1
+                or nodes.size == 0
+                or log_weights.shape != nodes.shape
+                or not np.all(np.isfinite(nodes))
+                or not np.all(np.isfinite(log_weights))
+            ):
+                raise ValueError(
+                    "grid nodes and log weights must be finite, nonempty 1D arrays"
+                )
+            lo, hi = np.asarray(problem.bounds[index])
+            if np.any((nodes < lo) | (nodes > hi)):
+                raise ValueError(
+                    "grid nodes must lie within the problem bounds"
+                )
+            grid_axes.append(nodes)
+            log_weight_axes.append(log_weights)
+
+        counts = tuple(len(nodes) for nodes in grid_axes)
+        n_evals = math.prod(counts)
         if n_evals > self.max_evals:
             raise ValueError(
                 f"grid would require {n_evals} evaluations; increase max_evals explicitly"
             )
-        nodes, weights = (jnp.asarray(x, dtype=float) for x in leggauss(self.n_nodes))
-        axes = []
-        logw_axes = []
-        for lo, hi in problem.bounds:
-            half = 0.5 * (hi - lo)
-            mid = 0.5 * (hi + lo)
-            axes.append(mid + half * nodes)
-            logw_axes.append(jnp.log(weights) + jnp.log(half))
-        combinations = list(itertools.product(range(self.n_nodes), repeat=problem.dim))
-        points = jnp.asarray(
-            [[axes[d][i] for d, i in enumerate(combo)] for combo in combinations], dtype=float
+        points = np.column_stack(
+            [axis.ravel() for axis in np.meshgrid(*grid_axes, indexing="ij")]
         )
-        log_weights = jnp.asarray(
-            [sum(logw_axes[d][i] for d, i in enumerate(combo)) for combo in combinations],
-            dtype=float,
+        log_cell_weights = sum(
+            axis.ravel()
+            for axis in np.meshgrid(*log_weight_axes, indexing="ij")
         )
-        values = problem.evaluate_batch(points)
+        log_weights = (
+            np.asarray(problem.evaluate_batch(points)) + log_cell_weights
+        )
+        if np.any(np.isnan(log_weights) | np.isposinf(log_weights)):
+            raise IntegrationFailure(
+                "grid produced invalid log weights",
+                reason="invalid_grid_weights",
+            )
+        if not np.any(np.isfinite(log_weights)):
+            raise IntegrationFailure(
+                "grid found no finite likelihood nodes",
+                reason="no_finite_grid_nodes",
+            )
         return MarginalResult(
-            logz=float(logsumexp(values + log_weights)),
+            logz=float(logsumexp(log_weights)),
             method=self.method,
-            diagnostics={"n_evals": int(n_evals), "n_nodes": self.n_nodes},
+            diagnostics={
+                "n_evals": n_evals,
+                "n_nodes": self.n_nodes if self.grid is None else counts,
+                "n_finite": int(np.count_nonzero(np.isfinite(log_weights))),
+            },
             state=state,
+            samples=points,
+            log_weights=log_weights,
         )
 
 

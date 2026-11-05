@@ -135,7 +135,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         num_hmc_samples=4_096,
         mc_points_size=512,
         num_chains=4,
-        logz_threshold=1/3,
+        logz_threshold=0.5,
         do_final_ns=False,
     )
 
