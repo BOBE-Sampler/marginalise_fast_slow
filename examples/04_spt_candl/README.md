@@ -21,6 +21,8 @@ blocks; the marginalized likelihood supplies its fast-integrator default.
 | [`SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml`](SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml) | Eight-parameter LCDM + `Neff` + `YHe` model |
 | [`SPT_D1_TnE_MUSE_BAODR2_me_omk_marginalized.yaml`](SPT_D1_TnE_MUSE_BAODR2_me_omk_marginalized.yaml) | Eight-parameter LCDM + `varying_me` + `Omega_k` model with DESI DR2 BAO |
 | [`run_bobe.py`](run_bobe.py) | Runs BOBE from any of the Cobaya YAMLs |
+| [`run_rotation_comparison.py`](run_rotation_comparison.py) | Runs the four w0wa CMB-SPA + DESI kernel-rotation methods over matched seeds |
+| [`summarize_rotation_comparison.py`](summarize_rotation_comparison.py) | Produces the comparison CSV and optional posterior/efficiency plots |
 | [`plot.ipynb`](plot.ipynb) | Compares a saved BOBE posterior with the corresponding released reference chain |
 | [`compare_act_planck_integrators.py`](compare_act_planck_integrators.py) | Compares joint ACT/Planck quadrature and Nautilus at one cosmology |
 
@@ -40,7 +42,8 @@ for their five shared LCDM parameters other than tau, centered on the LCDM
 reference-chain means with a half-width of 7.5 LCDM standard deviations. Tau
 keeps the reference Gaussian prior directly, with no hard box. The w0wa parameter
 boxes retain the released hard bounds because their nominal ten-sigma ranges
-would exceed those bounds; the joint `w0_fld + wa_fld <= 0` prior also remains.
+would exceed those bounds. The current YAML does not impose a separate joint
+`w0_fld + wa_fld <= 0` prior.
 
 These additional YAMLs require `act_dr6_cmbonly`, `act_dr6_lenslike`, and their
 dependencies in the Python environment. The `actplanck_baseline` lensing
@@ -48,6 +51,95 @@ variant already includes Planck PR4 lensing, so no separate Planck lensing
 likelihood is needed. Their reference chains used the SPT-lite likelihood;
 replacing that with the full nuisance-marginalised SPT likelihood is an
 intentional difference.
+
+## w0wa CMB-SPA + DESI rotation comparison
+
+`run_rotation_comparison.py` compares four GP-kernel configurations using
+`SPT_D1_TnE_MUSE_PACT_BAODR2_w0wa_marginalized.yaml`:
+
+| Method | Initial rotation | Adaptive dimensions |
+|---|---|---|
+| `no_rotation` | None | None |
+| `static_lcdm` | Six shared LCDM parameters | None |
+| `adaptive_no_initial` | Identity | All eight sampled parameters |
+| `adaptive_lcdm` | Six shared LCDM parameters | All eight sampled parameters |
+
+The covariance loader and rotation configuration follow the Clipy example on
+the `cov-rotation` branch, adapted to CLASS parameter names. The default source
+is the weighted BOBE export
+`results/SPT_D1_TnE_MUSE_PACT_BAODR2_marginalized.{txt,paramnames}`. Override it
+with `--lcdm-root ROOT`. This input must already represent posterior samples;
+the loader does not remove MCMC burn-in. It reorders columns by parameter name,
+validates positive definiteness, and passes physical-unit covariance to BOBE.
+Both LCDM-initialized methods use exactly the same six-dimensional covariance;
+`w0_fld` and `wa_fld` start unrotated. No separate joint w0/wa prior is added.
+
+Run these commands from this example directory, using the `cosmo` environment:
+
+```bash
+# Validate all 20 runs without writing outputs or evaluating likelihoods.
+conda run --no-capture-output -n cosmo python run_rotation_comparison.py --dry-run
+
+# Run five seeds (11, 23, 42, 71, 101), each with all four methods.
+conda run --no-capture-output -n cosmo python run_rotation_comparison.py
+
+# Resume interrupted runs and skip runs whose summaries record convergence.
+conda run --no-capture-output -n cosmo python run_rotation_comparison.py --resume
+
+# Build CSV and PDF comparisons from all runs recorded in the manifest.
+conda run --no-capture-output -n cosmo python summarize_rotation_comparison.py --plots
+```
+
+All methods share 8 Cobaya-reference and 16 Sobol initial points, 50–500
+evaluation limits, `logz_threshold=0.5`, and the existing SPT runner's GP,
+classifier, acquisition and posterior-sampling settings. Adaptive defaults are
+`update_step=2`, `max_updates=5`, and `kl_threshold=0.1`. BOBE also gates updates
+on its acquisition threshold, minimum evaluations and posterior change; the
+interval does not guarantee an update every two iterations. Set
+`--rotation-acq-threshold` to override BOBE's dimension-dependent default.
+The initial likelihood evaluations are still present with `adaptive_no_initial`.
+
+Use `--methods`, `--seeds`, and the options shown by `--help` to select a subset
+or change common settings. For an inexpensive plumbing check, use a separate
+output directory and reduced sampling settings (this is not an inference run):
+
+```bash
+conda run --no-capture-output -n cosmo python run_rotation_comparison.py \
+  --output-dir results/w0wa_rotation_smoke --seeds 11 \
+  --n-cobaya-init 2 --n-sobol-init 2 --min-evals 4 --max-evals 5 \
+  --batch-size 1 --num-hmc-warmup 16 --num-hmc-samples 64 \
+  --mc-points-size 32 --num-chains 1
+```
+
+Each run executes sequentially in a fresh process of the launching Python
+interpreter. The launcher is for local execution, not an MPI/Slurm array entry
+point. Set `XLA_FLAGS` before launching if you want to limit JAX host devices.
+One-chain runs default to one host device, as required by the current BOBE
+NUTS implementation; an explicit incompatible device setting is rejected.
+The installed BOBE always generates at least two Sobol points, so the launcher
+requires `--n-sobol-init >= 2` to keep the requested counts explicit.
+Results default to `results/w0wa_spa_bao_rotation_comparison/METHOD/seed_SEED/`:
+each directory contains `config.json`, `model.yaml`, `run.log`, `status.json`,
+separate integrator diagnostics, and BOBE's checkpoint, summary and chain files.
+The model copy changes only output destinations, preserving the input YAML's
+priors and likelihood settings. Diagnostics append on resume.
+
+The manifest records selected runs. `config.json` includes the original YAML
+hash, runner hash, covariance source hashes, effective sample count, covariance
+matrix, parameter order and common settings. Existing runs are protected from
+overwrite. Resume requires an identical configuration; use a different output
+directory for changed settings. A failed attempt without a checkpoint can be
+retried with `--resume`. Runs with checkpoints resume BOBE's saved state; they
+may continue to their evaluation limit without converging. A failed run stops
+the launch sequence, while the CSV still lists failed and pending runs.
+
+`comparison.csv` is refreshed after execution, including on failure. It reports
+convergence status, objective evaluations, BOBE runtime, last subprocess attempt
+duration, logZ/error, and accepted kernel-rotation updates. With `--plots`, the
+summary script produces `metrics.pdf` and per-seed full-posterior and w0–wa
+overlays. Unconverged runs remain explicitly labeled; seeds are never pooled
+into one posterior. This compares methods against each other, not against the
+released SPT-lite reference chain.
 
 ## Likelihood structure
 
@@ -60,8 +152,8 @@ to the generic `GridIntegrator` with deterministic 64-by-256 quadrature,
 placing the `A_act` nodes at quantiles of the Gaussian calibration prior.
 The integrator can be
 overridden through its `integrator` option. The current CMB-SPA YAMLs still
-use the three separate native Cobaya likelihoods; the joint component is
-available for a later switch.
+use this joint component; the former separate native likelihood blocks are
+commented out in those YAMLs.
 
 ### Primary SPT likelihood
 
