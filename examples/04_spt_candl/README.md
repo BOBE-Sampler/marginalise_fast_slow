@@ -17,6 +17,10 @@ blocks, and the fast-integrator settings.
 | [`SPT_D1_TnE_MUSE_marginalized.yaml`](SPT_D1_TnE_MUSE_marginalized.yaml) | Six-parameter LCDM model |
 | [`SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml`](SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml) | Eight-parameter LCDM + `Neff` + `YHe` model |
 | [`run_bobe.py`](run_bobe.py) | Runs BOBE from either Cobaya YAML |
+| [`run_bobe_covariance_rotation.py`](run_bobe_covariance_rotation.py) | Runs static or adaptive GP-kernel rotations from the SPT covariance or identity |
+| [`run_seed_comparison.sh`](run_seed_comparison.sh) | Compares original, adaptive LCDM-initialized, and static full-model rotations across five BOBE seeds |
+| [`run_seed_comparison_slurm.sh`](run_seed_comparison_slurm.sh) | Runs a five-seed rotation comparison as a Slurm array |
+| [`test_spt_installation.py`](test_spt_installation.py) | Smoke-tests the SPT code, packaged data, CLASS, and one reference-point likelihood evaluation |
 | [`plot.ipynb`](plot.ipynb) | Compares a saved BOBE posterior with the corresponding released reference chain |
 
 ## Likelihood structure
@@ -196,6 +200,26 @@ GetDist and Matplotlib:
 pip install getdist matplotlib
 ```
 
+### Installation smoke test
+
+From this example directory, run the end-to-end test in the same conda
+environment used by the Slurm job:
+
+```bash
+conda run --no-capture-output -n cosmo python test_spt_installation.py
+```
+
+This imports Cobaya, CLASS, JAX, candl, `spt_candl_data`, `muse3glike`, and
+`marg_fast_slow`; locates the packaged SPT data; initializes both likelihoods;
+and evaluates one `nnu_yhe` reference point. The test uses reduced Monte Carlo
+draw counts and does not write chains. For a faster package-and-data check
+without the CLASS evaluation, use:
+
+```bash
+conda run --no-capture-output -n cosmo \
+  python test_spt_installation.py --initialize-only
+```
+
 ## Run with Cobaya
 
 From this directory, either model can be run directly:
@@ -240,16 +264,100 @@ filename without its extension. For example, the LCDM run uses
 Use `python run_bobe.py --help` for defaults. BOBE does not use the YAML
 `sampler` or `output` blocks.
 
+### LCDM covariance rotation
+
+The covariance-rotation runner uses the released SPT LCDM covariance at
+`chains/LCDM/S1920lite_MPP_No_OLE/CLASS.covmat`. It selects the six
+cosmological columns by name and excludes the covariance file's `Ecal` and
+`Tcal` columns. For the extended model, this initializes the shared LCDM
+subspace; adaptive updates learn the full covariance including `YHe` and
+`Neff`:
+
+```bash
+conda run -n cosmo python run_bobe_covariance_rotation.py \
+  SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml
+```
+
+The same runner also accepts the LCDM YAML. The initial covariance is supplied
+in physical units and converted by BOBE to the selected model's unit-hypercube
+coordinates. The first posterior update is gated only by acquisition value;
+later updates also use the iteration gap, acquisition improvement, and
+symmetric Gaussian KL. Rotated outputs default to
+`results/adaptive_kernel_rotation/`, keeping them separate from the original
+and earlier static-rotation runs.
+Use `--dry-run` to validate the mapping, `--resume` to continue a checkpoint,
+or `--lcdm-covmat` to select another compatible covariance file. A static
+rotation is selected with `--rotation-max-updates 0`; an adaptive identity
+start uses `--no-initial-covariance`. For the extended model,
+`--full-covariance-covmat chains/Neff_Yp/S1920lite_MPP_No_OLE/CLASS.covmat`
+initializes all eight sampled coordinates. The update controls are
+`--rotation-acq-threshold`, `--rotation-update-step` (default 2),
+`--rotation-max-updates` (default 10), and `--rotation-kl-threshold`.
+
+### Seed comparison
+
+Pass the extended SPT YAML to compare the original, adaptive LCDM-initialized,
+and static full-model covariance methods across five seeds:
+
+```bash
+./run_seed_comparison.sh SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml
+```
+
+The script fixes all other BOBE controls across methods and writes results,
+individual logs, and a manifest beneath
+`results/<model>_seed_comparison/`. Existing static
+and identity-initialized comparison checkpoints are untouched. The static
+full-model method uses the released `LCDM+Neff+YHe` covariance and performs no
+rotation updates. It uses seeds `11 23 42 71 101`. Resume interrupted runs by passing the same YAML with
+`--resume`; completed runs whose summary records `converged: true` are skipped
+before BOBE starts. For example:
+
+```bash
+./run_seed_comparison.sh \
+  SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml --resume
+```
+
+For the cluster comparison, submit the five seeds as separate Slurm array
+tasks. Each task runs the original, static LCDM, adaptive LCDM-initialized,
+adaptive identity-initialized, and static full-model methods sequentially for
+one seed:
+
+```bash
+sbatch run_seed_comparison_slurm.sh
+```
+
+The script is specifically configured for
+`SPT_D1_TnE_MUSE_nnu_yhe_marginalized.yaml`. The array maps task IDs `0-4` to
+seeds `11 23 42 71 101`. It uses the `cosmo` conda environment, six MPI ranks
+(one BOBE coordinator and five workers), and the same BOBE settings as the
+local comparison. Results and per-method logs are saved under
+`results/nnu_yhe_adaptive_kernel_rotation_seed_comparison/`. To resume
+every unfinished or completed array task safely, submit the same command with
+`--resume`; summaries marked `converged: true` are skipped by the Python
+runners:
+
+```bash
+sbatch run_seed_comparison_slurm.sh --resume
+```
+
 ## Plot the result
 
 Open `plot.ipynb` from either this directory or the package repository root.
 Set `MODEL` to `"lcdm"` or `"nnu_yhe"`. The notebook loads the BOBE chain from
 `results/<YAML stem>` and compares it with the matching released MCMC chain,
 discarding 30% of the latter as burn-in. It saves the triangle plot beside the
-BOBE result as `<run name>_vs_reference.pdf`.
+BOBE result as `<run name>_vs_reference.pdf`. The objective-evaluation cell
+combines converged results found in the local `<model>_seed_comparison` and
+Slurm `<model>_adaptive_kernel_rotation_seed_comparison` directories. It
+omits missing methods without requiring matching seed sets, displays a table
+of seeds, evaluations, medians, and means, and plots individual seeds with
+median and mean markers. The following cell adds a violin distribution with
+the individual seeds, interquartile range, median, and mean overlaid.
 
 If BOBE was run with `--output-dir` or `--name`, update `BOBE_ROOT` or the
 corresponding `MODELS[MODEL]["result"]` entry in the notebook before plotting.
+Methods need not contain matching seed sets, so partially completed comparisons
+can also be plotted.
 
 ## Python info dictionaries
 

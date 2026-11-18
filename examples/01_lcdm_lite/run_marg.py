@@ -35,7 +35,7 @@ def main() -> None:
         save_dir=cfg.RESULTS_DIR,
         save=True,
         verbosity="INFO",
-        n_sobol_init=32,
+        n_sobol_init=16,
         optimizer="scipy",
         gp_kwargs={
             "lengthscale_prior": None,
@@ -48,7 +48,7 @@ def main() -> None:
     )
     results = bobe.run(
         acq="wipstd",
-        min_evals=150,
+        min_evals=100,
         max_evals=1500,
         max_gp_size=1200,
         convergence_n_iters=2,
@@ -59,7 +59,7 @@ def main() -> None:
         num_hmc_samples=4096,
         mc_points_size=512,
         num_chains=6,
-        logz_threshold=0.5,
+        logz_threshold=0.25,
         do_final_ns=True,
     )
     if results is None:
