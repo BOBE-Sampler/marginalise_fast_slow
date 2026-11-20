@@ -3,6 +3,10 @@
 Launch with ``conda run --no-capture-output -n cosmo python ...``. Each run
 uses a fresh subprocess of that same interpreter, avoiding shared JAX/model
 state between methods. --dry-run validates the full plan without writing files.
+
+--clf-type picks BOBE's classifier (svm, ellipsoid or nn). Each classifier
+writes to its own comparison directory (see default_output), so runs with
+different classifiers never share a manifest or resume each other.
 """
 
 from __future__ import annotations
@@ -25,7 +29,21 @@ import yaml
 HERE = Path(__file__).resolve().parent
 DEFAULT_YAML = HERE / "SPT_D1_TnE_MUSE_PACT_BAODR2_w0wa_marginalized.yaml"
 DEFAULT_LCDM = HERE / "results/SPT_D1_TnE_MUSE_PACT_BAODR2_marginalized"
-DEFAULT_OUTPUT = HERE / "results/w0wa_spa_bao_rotation_comparison"
+CLASSIFIERS = ["svm", "ellipsoid", "nn"]
+OUTPUT_NAME = "w0wa_spa_bao_rotation_comparison"
+
+
+def default_output(clf_type="svm"):
+    """Comparison directory for one classifier type.
+
+    SVM keeps the original directory name so its existing runs still resume;
+    other classifiers get a suffix, e.g. ..._rotation_comparison_ellipsoid.
+    """
+    suffix = "" if clf_type == "svm" else f"_{clf_type}"
+    return HERE / "results" / f"{OUTPUT_NAME}{suffix}"
+
+
+DEFAULT_OUTPUT = default_output("svm")
 LCDM_PARAMETERS = ["omegabh2", "omegach2", "theta_s_100", "logA", "ns", "tau"]
 PARAMETERS = LCDM_PARAMETERS + ["w0_fld", "wa_fld"]
 METHODS = ["no_rotation", "static_lcdm", "adaptive_no_initial", "adaptive_lcdm"]
@@ -123,9 +141,22 @@ def parser():
     result = argparse.ArgumentParser(description=__doc__)
     result.add_argument("--yaml", type=Path, default=DEFAULT_YAML)
     result.add_argument("--lcdm-root", type=Path, default=DEFAULT_LCDM)
-    result.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
     result.add_argument(
-        "--seeds", nargs="+", type=int, default=[11, 23, 42, 71, 101]
+        "--clf-type",
+        choices=CLASSIFIERS,
+        default="svm",
+        help="BOBE classifier type (default: svm)",
+    )
+    result.add_argument(
+        "--output-dir",
+        type=Path,
+        help="Default: a directory per classifier type (see default_output)",
+    )
+    result.add_argument(
+        "--seeds",
+        nargs="+",
+        type=int,
+        default=[11, 23, 42, 71, 101, 285, 394, 638, 743, 867],
     )
     result.add_argument(
         "--methods", nargs="+", choices=METHODS, default=METHODS
@@ -135,7 +166,7 @@ def parser():
     result.add_argument("--n-cobaya-init", type=int, default=8)
     result.add_argument("--n-sobol-init", type=int, default=16)
     result.add_argument("--min-evals", type=int, default=50)
-    result.add_argument("--max-evals", type=int, default=500)
+    result.add_argument("--max-evals", type=int, default=750)
     result.add_argument("--logz-threshold", type=float, default=0.5)
     result.add_argument("--rotation-update-step", type=int, default=2)
     result.add_argument("--rotation-max-updates", type=int, default=5)
@@ -262,7 +293,7 @@ def build_plan(args):
                     "optimizer": "scipy",
                     "gp_kwargs": gp_kwargs,
                     "use_clf": True,
-                    "clf_type": "svm",
+                    "clf_type": args.clf_type,
                     "seed": seed,
                 },
                 "run": {
@@ -290,18 +321,31 @@ def result_root(config):
     return Path(config["bobe"]["save_dir"]) / config["bobe"]["likelihood_name"]
 
 
+def resume_key(config):
+    """Config fields that must match to resume a run.
+
+    ``max_evals`` may be raised to continue unconverged runs, and edits to this
+    runner do not invalidate stored runs, so neither is compared.
+    """
+    key = deepcopy(config)
+    key.pop("runner_sha256", None)
+    key["run"].pop("max_evals", None)
+    return key
+
+
 def shared_settings(config):
     """Settings that must agree even when adding methods/seeds later."""
     bobe = deepcopy(config["bobe"])
     for key in ("likelihood_name", "save_dir", "seed"):
         bobe.pop(key)
     bobe["gp_kwargs"].pop("kernel_rotation", None)
+    run = dict(config["run"])
+    run.pop("max_evals", None)
     return {
         "source_sha256": config["source_sha256"],
-        "runner_sha256": config["runner_sha256"],
         "python": config["python"],
         "bobe": bobe,
-        "run": config["run"],
+        "run": run,
     }
 
 
@@ -314,6 +358,12 @@ def validate_comparison(plan, entries):
     common = shared_settings(configs[0])
     covariance_source = adaptive = None
     for config in configs:
+        if config["bobe"]["clf_type"] != configs[0]["bobe"]["clf_type"]:
+            raise ValueError(
+                f"Output directory already holds {config['bobe']['clf_type']}"
+                f" runs, not {configs[0]['bobe']['clf_type']}; drop --output-dir"
+                " to use the per-classifier default"
+            )
         if shared_settings(config) != common:
             raise ValueError(
                 "Comparison settings differ; use a separate --output-dir"
@@ -356,7 +406,7 @@ def run_state(config, resume):
     config_path = directory / "config.json"
     if (
         not config_path.is_file()
-        or json.loads(config_path.read_text()) != config
+        or resume_key(json.loads(config_path.read_text())) != resume_key(config)
     ):
         raise ValueError(
             f"Resume configuration differs or is missing: {config_path}"
@@ -411,14 +461,16 @@ def execute(config, state):
     directory = Path(config["bobe"]["save_dir"])
     directory.mkdir(parents=True, exist_ok=True)
     config_path = directory / "config.json"
-    if state == "new":
-        write_json(config_path, config)
-        (directory / "model.yaml").write_text(
-            yaml.safe_dump(config["model"], sort_keys=False)
-        )
     if state == "converged":
         print(f"Already converged: {directory}", flush=True)
         return
+    if state == "new":
+        (directory / "model.yaml").write_text(
+            yaml.safe_dump(config["model"], sort_keys=False)
+        )
+    # The worker reads config.json, so a resume must store the current
+    # max_evals and runner hash rather than those of the earlier attempt.
+    write_json(config_path, config)
     command = [
         sys.executable,
         "-u",
@@ -464,7 +516,9 @@ def main(argv=None):
     args = cli.parse_args(argv)
     if args.worker_config:
         return run_worker(args.worker_config, args.resume)
-    output = args.output_dir.expanduser().resolve()
+    if args.output_dir is None:
+        args.output_dir = default_output(args.clf_type)
+        output = args.output_dir.expanduser().resolve()
     manifest_path = output / "manifest.json"
     try:
         plan = build_plan(args)

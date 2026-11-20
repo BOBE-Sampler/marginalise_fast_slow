@@ -22,6 +22,8 @@ default.
 | `Clipy_Planck_nrun_r_marginalized.yaml` | LCDM + `nrun` + `r` |
 | `run_bobe.py` | runs BOBE from any model YAML |
 | `run_all_seeds.sh` | runs its selected YAMLs at five BOBE seeds |
+| `run_rotation_comparison.py` | compares four kernel-rotation methods for any extended model |
+| `summarize_rotation_comparison.py` | tabulates and plots a rotation comparison |
 | `plot.ipynb` | compares a saved slow posterior with its Planck chain |
 | `resample_fast.py` | recovers the conditional nuisance posterior |
 
@@ -206,6 +208,52 @@ The runs execute serially. Each has a separate result root under
 default; use `--resume` to continue checkpoints. The script passes each seed
 to BOBE but leaves the likelihood's fixed fast-integrator seeds unchanged, and uses
 the regular `run_bobe.py` settings, including its SVM classifier.
+
+## Kernel-rotation comparison
+
+`run_rotation_comparison.py` runs any extended-model YAML at ten BOBE seeds with
+four GP kernel treatments:
+
+| Method | Kernel |
+|---|---|
+| `no_rotation` | plain kernel |
+| `static_lcdm` | fixed rotation from the LCDM posterior covariance |
+| `adaptive_no_initial` | identity start, rotation updated from the BOBE posterior |
+| `adaptive_lcdm` | LCDM covariance start, then updated |
+
+The base parameters are the sampled parameters of
+`Clipy_Planck_LCDM_marginalized.yaml`; every other sampled parameter of the
+extended YAML is treated as an extension, so a new model only needs a YAML in
+the usual style. The two LCDM-initialized methods need a finished LCDM BOBE run
+for the covariance (default `--lcdm-root results/Clipy_Planck_LCDM_marginalized`):
+
+```bash
+python run_bobe.py Clipy_Planck_LCDM_marginalized.yaml
+python run_rotation_comparison.py Clipy_Planck_nrun_nrunrun_marginalized.yaml --dry-run
+python run_rotation_comparison.py Clipy_Planck_nrun_nrunrun_marginalized.yaml
+```
+
+Results go to `results/<model>_rotation_comparison/<method>/seed_<N>/`, where
+`<model>` is the YAML stem without `Clipy_Planck_` and `_marginalized`.
+`--clf-type ellipsoid` or `nn` selects BOBE's classifier and writes to
+`results/<model>_rotation_comparison_<clf>/` instead. Each run is a separate
+subprocess; existing runs are never overwritten, and `--resume` continues
+unconverged or interrupted ones (raising `--max-evals` is allowed on resume).
+Other options: `--seeds`, `--methods`, `--max-evals` (default 750),
+`--lcdm-yaml`, `--output-dir` and the `--rotation-*` controls.
+
+Summarize a comparison and plot the objective evaluations of converged runs:
+
+```bash
+python summarize_rotation_comparison.py nrun_nrunrun --eval-plot
+python summarize_rotation_comparison.py nrun_nrunrun --eval-plot --all-seeds
+```
+
+This writes `comparison.csv` for every run and
+`<model>_kernel_rotation_objective_evaluations.pdf`, then prints a table of the
+mean, median, minimum and maximum evaluations per method. The plot and table use
+the first five seeds unless `--all-seeds` is given; runs that did not converge
+are listed rather than plotted. Pass `--clf-type` to summarize a non-SVM study.
 
 ## Plot cosmological posteriors
 

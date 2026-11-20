@@ -7,11 +7,17 @@ import math
 from pathlib import Path
 
 from run_rotation_comparison import (
-    DEFAULT_OUTPUT,
+    CLASSIFIERS,
     METHODS,
     PARAMETERS,
+    default_output,
+    parser as run_parser,
     read_names,
 )
+
+# The plots default to the first five seeds of the run script's seed list
+# (the original comparison); --all-seeds includes the later ones too.
+DEFAULT_PLOT_SEEDS = run_parser().get_default("seeds")[:5]
 
 METHOD_LABELS = {
     "no_rotation": "No rotation",
@@ -177,7 +183,145 @@ def make_plots(output, rows):
             plt.close(plotter.fig)
 
 
-def summarize(output, plots=False):
+EVAL_PLOT_LABELS = {
+    "no_rotation": "No rotation",
+    "static_lcdm": "Static\n(LCDM)",
+    "adaptive_no_initial": "Adaptive\n(no initial)",
+    "adaptive_lcdm": "Adaptive\n(LCDM initial)",
+}
+
+
+def plot_objective_evaluations(output, rows, filename="objective_evaluations.pdf"):
+    """Per-seed objective evaluations to convergence, one column per method.
+
+    Matches the paper's nrun_nrunrun_kernel_rotation_objective_evaluations
+    figure: pale per-seed points, median (x) and mean (diamond) in each
+    method's colour, legend inside the axes. Only converged runs are plotted;
+    any others are listed on stdout so they are not silently dropped.
+    """
+    import shutil
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+    import numpy as np
+
+    # Per-method colours (C0-C3) as in the paper's nrun_nrunrun figure; the
+    # legend uses neutral grey/black markers.
+    legend_seed, legend_stat = "0.5", "k"
+    plt.rcParams.update(
+        {
+            "font.size": 15,
+            "axes.unicode_minus": False,
+            "pdf.fonttype": 42,
+            "ps.fonttype": 42,
+            "text.usetex": shutil.which("latex") is not None,
+            "font.family": "serif",
+        }
+    )
+    skipped = [r for r in rows if r["status"] != "converged"]
+    for row in skipped:
+        print(
+            f"Not plotted ({row['status']}): {row['method']} seed {row['seed']}"
+        )
+    rng = np.random.default_rng(0)
+    figure, axis = plt.subplots(figsize=(10.5, 4.5))
+    methods = [m for m in METHODS if any(r["method"] == m for r in rows)]
+    table = []
+    for index, method in enumerate(methods):
+        color = f"C{METHODS.index(method)}"
+        values = np.array(
+            [
+                r["objective_evals"]
+                for r in rows
+                if r["method"] == method
+                and r["status"] == "converged"
+                and r["objective_evals"] is not None
+            ]
+        )
+        statuses = [r["status"] for r in rows if r["method"] == method]
+        table.append(
+            (method, values, statuses.count("unconverged"),
+             len(statuses) - len(values) - statuses.count("unconverged"))
+        )
+        if not len(values):
+            continue
+        axis.scatter(
+            index + rng.uniform(-0.08, 0.08, len(values)),
+            values,
+            s=60,
+            color=color,
+            alpha=0.3,
+            linewidths=0,
+            zorder=2,
+        )
+        axis.scatter(
+            index, np.median(values), marker="x", s=200, color=color,
+            linewidths=3, zorder=3,
+        )
+        axis.scatter(
+            index, values.mean(), marker="d", s=200, color=color, zorder=3
+        )
+    axis.set_xticks(range(len(methods)))
+    axis.set_xticklabels([EVAL_PLOT_LABELS[m] for m in methods])
+    axis.set_xlim(-0.5, len(methods) - 0.5)
+    axis.set_ylabel("Objective evaluations")
+    axis.set_title(r"$w_0 w_a\mathrm{CDM}$")
+    axis.grid(axis="y", alpha=0.25)
+    handles = [
+        Line2D([], [], marker="o", linestyle="none", color=legend_seed,
+               alpha=0.6, markersize=9, markeredgewidth=0,
+               label="Individual seeds"),
+        Line2D([], [], marker="x", linestyle="none", color=legend_stat,
+               markersize=14, markeredgewidth=3, label="Median"),
+        Line2D([], [], marker="d", linestyle="none", color=legend_stat,
+               markersize=14, label="Mean"),
+    ]
+    axis.legend(handles=handles, loc="upper right")
+    figure.tight_layout()
+    path = output / filename
+    figure.savefig(path, bbox_inches="tight")
+    plt.close(figure)
+    plt.rcdefaults()
+    print(f"Objective-evaluation plot: {path}")
+    print_evaluation_table(table)
+    return path
+
+
+def print_evaluation_table(table):
+    """Mean/median objective evaluations over converged runs, per method."""
+    import numpy as np
+
+    print("\nObjective evaluations, converged runs only")
+    print("(unconverged = hit max_evals; unfinished = pending, running or failed)")
+    header = (f"{'Method':22} {'Converged':>9} {'Unconverged':>11}"
+              f" {'Unfinished':>10} {'Mean':>8} {'Median':>8} {'Min':>6}"
+              f" {'Max':>6}")
+    print(header)
+    print("-" * len(header))
+    for method, values, unconverged, unfinished in table:
+        counts = f"{method:22} {len(values):>9} {unconverged:>11} {unfinished:>10}"
+        if len(values):
+            print(f"{counts} {values.mean():8.1f}"
+                  f" {float(np.median(values)):8.1f} {values.min():6.0f}"
+                  f" {values.max():6.0f}")
+        else:
+            print(f"{counts} {'-':>8} {'-':>8} {'-':>6} {'-':>6}")
+
+
+def plot_rows(rows, seeds):
+    """Rows for the plots: only `seeds` (in run order), or all when None."""
+    if seeds is None:
+        return rows
+    selected = [r for r in rows if r["seed"] in seeds]
+    print(f"Plotting seeds {list(seeds)} (use --all-seeds for every seed)")
+    return selected
+
+
+def summarize(output, plots=False, seeds=None):
+    """Write comparison.csv for every run; plots use only `seeds` if given."""
     output = Path(output).expanduser().resolve()
     rows = collect(output)
     if not rows:
@@ -193,12 +337,37 @@ def summarize(output, plots=False):
             f"evals={row['objective_evals']} logZ={row['logz']} +/- {row['logz_err']}"
         )
     if plots:
-        make_plots(output, rows)
+        selected = plot_rows(rows, seeds)
+        make_plots(output, selected)
+        plot_objective_evaluations(output, selected)
+    return rows
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--clf-type", choices=CLASSIFIERS, default="svm")
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        help="Default: the comparison directory for --clf-type",
+    )
     parser.add_argument("--plots", action="store_true")
+    parser.add_argument(
+        "--eval-plot",
+        action="store_true",
+        help="Only write the objective-evaluations plot (no GetDist plots)",
+    )
+    parser.add_argument(
+        "--all-seeds",
+        action="store_true",
+        help=f"Plot every seed (default: the first five, {DEFAULT_PLOT_SEEDS})",
+    )
     args = parser.parse_args()
-    summarize(args.output_dir, plots=args.plots)
+    if args.output_dir is None:
+        args.output_dir = default_output(args.clf_type)
+    seeds = None if args.all_seeds else DEFAULT_PLOT_SEEDS
+    rows = summarize(args.output_dir, plots=args.plots, seeds=seeds)
+    if args.eval_plot and not args.plots and rows:
+        plot_objective_evaluations(
+            args.output_dir.expanduser().resolve(), plot_rows(rows, seeds)
+        )

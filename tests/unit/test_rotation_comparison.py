@@ -107,8 +107,18 @@ def test_cannot_mix_comparison_settings_or_adaptive_controls(inputs):
     plan = runner.build_plan(args)
     runner.validate_comparison(plan, [])
     changed = deepcopy(plan)
-    changed[1]["run"]["max_evals"] += 1
+    changed[1]["run"]["min_evals"] += 1
     with pytest.raises(ValueError, match="Comparison settings differ"):
+        runner.validate_comparison(changed, [])
+    # max_evals may be raised to continue unconverged runs, and edits to the
+    # runner itself do not invalidate a comparison.
+    changed = deepcopy(plan)
+    changed[1]["run"]["max_evals"] += 1
+    changed[1]["runner_sha256"] = "different"
+    runner.validate_comparison(changed, [])
+    changed = deepcopy(plan)
+    changed[1]["bobe"]["clf_type"] = "nn"
+    with pytest.raises(ValueError, match="holds nn runs"):
         runner.validate_comparison(changed, [])
     changed = deepcopy(plan)
     changed[3]["bobe"]["gp_kwargs"]["kernel_rotation"]["max_updates"] += 1
