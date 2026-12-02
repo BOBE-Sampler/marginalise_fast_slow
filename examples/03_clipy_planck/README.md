@@ -278,17 +278,21 @@ the relevant `MODELS` entry in the notebook.
 Run recovery from the same YAML used for BOBE:
 
 ```bash
-python resample_fast.py Clipy_Planck_LCDM_marginalized.yaml
+python resample_fast.py Clipy_Planck_LCDM_marginalized.yaml [bobe_root]
 ```
 
 The default input is `results/<YAML stem>`. Recovery systematically resamples
-256 slow points, rebuilds the Cobaya model with a 512-draw bounded-Laplace
-importance sampler, and evaluates one fast conditional per unique slow point.
-It writes only the weighted slow+nuisance GetDist chain. The plotting notebook
-compares cosmological parameters from the original marginalized chain.
+256 slow points, rebuilds the Cobaya model with `ClipyPlanckMarginalized`'s
+tuned `bounded_laplace_is` settings (with 512 draws per slow point and
+independent random streams), evaluates one fast conditional per unique slow
+point, and systematically resamples the weighted joint candidates down to
+`--n-slow` unweighted slow+nuisance draws in the output GetDist chain. The
+plotting notebook compares both the cosmological parameters and the recovered
+nuisance/joint parameters against the Planck reference chains.
 
-Use `--bobe-root` and `--output-root` for custom result names, `--n-slow` and
-`--n-fast` to control the recovery size.
+Pass the BOBE chain root as the second positional argument (or via
+`--bobe-root`) and use `--output-root` for custom output locations, and
+`--n-slow` and `--n-fast` to control the recovery size.
 
 ## Python info dictionaries
 

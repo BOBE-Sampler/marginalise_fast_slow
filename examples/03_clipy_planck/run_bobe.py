@@ -118,7 +118,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "noise": 1.0e-4,
         },
         use_clf=True,
-        clf_type="svm",
+        clf_type="ellipsoid",
         seed=args.seed,
     )
     results = bobe.run(
@@ -135,7 +135,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         mc_points_size=512,
         num_chains=4,
         logz_threshold=0.5,
-        do_final_ns=False,
+        do_final_ns=True,
     )
 
     if results is None:

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from collections.abc import Mapping
+from copy import deepcopy
 from pathlib import Path
 from typing import Sequence
 import warnings
@@ -41,6 +43,35 @@ def resolve_yaml(value: str) -> Path:
     raise argparse.ArgumentTypeError(f"Cobaya YAML file not found: {value}")
 
 
+def resolve_bobe_root(value: str | Path) -> Path:
+    supplied = Path(value).expanduser()
+    candidates = (
+        (supplied,) if supplied.is_absolute() else (supplied, HERE / supplied)
+    )
+    for candidate in candidates:
+        if candidate.is_file() and candidate.name.endswith(".txt"):
+            return candidate.with_name(candidate.name[:-4]).resolve()
+        if (
+            Path(f"{candidate}.txt").is_file()
+            or Path(f"{candidate}_1.txt").is_file()
+            or (candidate.is_dir() and (candidate / "1.txt").is_file())
+        ):
+            return candidate.resolve()
+    raise FileNotFoundError(f"BOBE GetDist chain not found for root: {value}")
+
+
+def _integrator_options(likelihood_info: Mapping) -> dict:
+    from marg_fast_slow.cobaya_likelihoods import ClipyPlanckMarginalized
+
+    default_options = deepcopy(ClipyPlanckMarginalized.integrator["options"])
+    yaml_integrator = likelihood_info.get("integrator")
+    if isinstance(yaml_integrator, Mapping):
+        method = str(yaml_integrator.get("method", "")).strip().lower()
+        if method == "bounded_laplace_is":
+            return deepcopy(dict(yaml_integrator.get("options") or {}))
+    return default_options
+
+
 def _build_model(yaml_path: Path, n_fast: int, seed: int):
     from cobaya.model import get_model
     from cobaya.yaml import yaml_load_file
@@ -49,12 +80,16 @@ def _build_model(yaml_path: Path, n_fast: int, seed: int):
     info.pop("sampler", None)
     info.pop("output", None)
     try:
-        likelihood_info = info["likelihood"][LIKELIHOOD_NAME]
+        raw_likelihood_info = info["likelihood"][LIKELIHOOD_NAME]
     except KeyError as error:
         raise ValueError(
             f"{yaml_path} does not contain {LIKELIHOOD_NAME}"
         ) from error
-    options = dict(likelihood_info["integrator"].get("options", {}))
+    likelihood_info = dict(raw_likelihood_info or {})
+    info["likelihood"][LIKELIHOOD_NAME] = likelihood_info
+    likelihood_info["diagnostics"] = False
+
+    options = _integrator_options(likelihood_info)
     options.update(
         {
             "n_residual_draws": n_fast,
@@ -105,17 +140,29 @@ def _recover(
             IntegratorState(random_key=integration_key)
         )
         slow = np.asarray(slow_samples[source_row], dtype=float)
+        previous_result = likelihood.last_result
         try:
-            model.loglikes(
+            loglikes = model.loglikes(
                 slow,
                 return_derived=False,
                 make_finite=False,
                 cached=False,
             )
         except Exception as error:  # Cobaya can wrap integration failures.
+            likelihood.set_next_integration_state(None)
             failures.append((source_row, f"{type(error).__name__}: {error}"))
             continue
         result = likelihood.last_result
+        if not np.all(np.isfinite(loglikes)) or result is previous_result:
+            likelihood.set_next_integration_state(None)
+            failures.append(
+                (
+                    source_row,
+                    "theory or likelihood evaluation returned non-finite "
+                    "loglike",
+                )
+            )
+            continue
         if (
             result is None
             or result.samples is None
@@ -176,14 +223,32 @@ def _recover(
     return joint, weights, np.asarray(ess_values), len(source_counts), failures
 
 
+def _resample_unweighted(joint, weights, n_samples: int, seed: int):
+    log_weights = jnp.where(weights > 0.0, jnp.log(weights), -jnp.inf)
+    indices = systematic_resample(
+        log_weights, n_samples, jax.random.PRNGKey(seed)
+    )
+    return joint[indices]
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("yaml", type=resolve_yaml)
     parser.add_argument(
-        "--bobe-root",
+        "bobe_root",
+        nargs="?",
         type=Path,
         default=None,
-        help="input GetDist root (default: results/<YAML stem>)",
+        help="input GetDist root for slow posterior samples "
+        "(default: results/<YAML stem>)",
+    )
+    parser.add_argument(
+        "--bobe-root",
+        dest="bobe_root_flag",
+        metavar="BOBE_ROOT",
+        type=Path,
+        default=None,
+        help="input GetDist root (alternative to the positional argument)",
     )
     parser.add_argument(
         "--output-root",
@@ -200,7 +265,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.bobe_root is not None and args.bobe_root_flag is not None:
+        parser.error("specify the BOBE root either positionally or with --bobe-root, not both")
     if args.n_slow < 1 or args.n_fast < 1:
         raise ValueError("--n-slow and --n-fast must be positive")
     if args.min_ess < 0.0:
@@ -208,9 +276,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not 0.0 <= args.warn_ess_fraction <= 1.0:
         raise ValueError("--warn-ess-fraction must lie in [0, 1]")
 
-    bobe_root = (
-        args.bobe_root.expanduser().resolve()
+    supplied_bobe_root = (
+        args.bobe_root
         if args.bobe_root is not None
+        else args.bobe_root_flag
+    )
+    bobe_root = resolve_bobe_root(
+        supplied_bobe_root
+        if supplied_bobe_root is not None
         else HERE / "results" / args.yaml.stem
     )
     output_root = (
@@ -219,8 +292,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         else bobe_root.parent
         / f"{bobe_root.name}_joint_resampled_bounded_laplace_is"
     )
+    bobe_load_root = f"{bobe_root}/" if bobe_root.is_dir() else str(bobe_root)
     bobe = loadMCSamples(
-        str(bobe_root), no_cache=True, settings={"ignore_rows": 0}
+        bobe_load_root, no_cache=True, settings={"ignore_rows": 0}
     )
     model = _build_model(args.yaml, args.n_fast, args.seed)
     likelihood = model.likelihood[LIKELIHOOD_NAME]
@@ -243,6 +317,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         min_ess=args.min_ess,
         warn_ess_fraction=args.warn_ess_fraction,
     )
+    unweighted_joint = _resample_unweighted(
+        joint, weights, args.n_slow, args.seed + 2
+    )
     labels = model.parameterization.labels()
     slow_labels = tuple(labels.get(name, name) for name in slow_names)
     fast_names = tuple(likelihood.fast_names)
@@ -257,8 +334,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         for name, bound in zip(names, bounds, strict=True)
     }
     posterior = MCSamples(
-        samples=np.asarray(joint),
-        weights=np.asarray(weights),
+        samples=np.asarray(unweighted_joint),
         names=list(names),
         labels=list(all_labels),
         ranges=ranges,
@@ -267,8 +343,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     posterior.saveAsText(str(output_root), make_dirs=True)
     print(
-        f"saved {len(joint)} weighted joint draws from {n_unique} unique "
-        f"slow points to {output_root}.txt"
+        f"saved {len(unweighted_joint)} unweighted joint draws "
+        f"(systematically resampled from {len(joint)} weighted candidates "
+        f"across {n_unique} unique slow points) to {output_root}.txt"
     )
     print(
         f"conditional ESS: min={np.min(ess):.2f}, "

@@ -5,6 +5,9 @@ likelihood:
     preset: planck_2018_plik_ttteee_lowl_lowe
     normalization: normalized
     batch_size: 256
+    diagnostics:
+      path: results/Clipy_Planck_nrun_r_marginalized_integrator_diagnostics.jsonl
+      overwrite: true
 
 theory:
   camb:

@@ -24,6 +24,9 @@ manifest or resume each other.
 """
 
 from __future__ import annotations
+import os
+num_threads=os.environ.get("NUM_THREADS", "1")
+os.environ["XLA_FLAGS"] = f"--xla_force_host_platform_device_count={num_threads}" #modify per requirements
 
 import argparse
 from copy import deepcopy
@@ -214,19 +217,19 @@ def parser():
     )
     result.add_argument("--resume", action="store_true")
     result.add_argument("--dry-run", action="store_true")
-    result.add_argument("--n-cobaya-init", type=int, default=8)
-    result.add_argument("--n-sobol-init", type=int, default=16)
+    result.add_argument("--n-cobaya-init", type=int, default=4)
+    result.add_argument("--n-sobol-init", type=int, default=8)
     result.add_argument("--min-evals", type=int, default=50)
     result.add_argument("--max-evals", type=int, default=750)
     result.add_argument("--logz-threshold", type=float, default=0.5)
     result.add_argument("--rotation-update-step", type=int, default=2)
-    result.add_argument("--rotation-max-updates", type=int, default=5)
+    result.add_argument("--rotation-max-updates", type=int, default=10)
     result.add_argument("--rotation-kl-threshold", type=float, default=0.1)
     result.add_argument("--rotation-acq-threshold", type=float)
     result.add_argument("--num-hmc-warmup", type=int, default=1024)
     result.add_argument("--num-hmc-samples", type=int, default=4096)
     result.add_argument("--mc-points-size", type=int, default=512)
-    result.add_argument("--num-chains", type=int, default=4)
+    result.add_argument("--num-chains", type=int, default=6)
     result.add_argument("--batch-size", type=int, default=5)
     result.add_argument("--worker-config", type=Path, help=argparse.SUPPRESS)
     return result
@@ -376,11 +379,11 @@ def build_plan(args):
                     "acq": "wipstd",
                     "min_evals": args.min_evals,
                     "max_evals": args.max_evals,
-                    "max_gp_size": 1000,
+                    "max_gp_size": args.max_evals,
                     "convergence_n_iters": 2,
-                    "fit_n_points": 10,
+                    "fit_n_points": args.batch_size,
                     "batch_size": args.batch_size,
-                    "ns_n_points": 10,
+                    "ns_n_points": args.batch_size, # do ns at each step to get a more accurate convergence nevals estimate
                     "num_hmc_warmup": args.num_hmc_warmup,
                     "num_hmc_samples": args.num_hmc_samples,
                     "mc_points_size": args.mc_points_size,

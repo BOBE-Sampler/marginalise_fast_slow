@@ -87,6 +87,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--min-evals cannot exceed --max-evals")
 
     run_name = args.name or args.yaml.stem
+    run_name+= f"_{args.seed}"
     output_dir = args.output_dir.expanduser().resolve()
     resume_root = output_dir / run_name
 
