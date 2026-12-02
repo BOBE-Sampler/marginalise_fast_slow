@@ -16,12 +16,14 @@ from .laplace import (
     BoundedLaplaceIntegrator,
 )
 from .nested import NautilusIntegrator
+from .student_is import BoundedStudentISIntegrator
 from .vegas import VegasIntegrator
 
 _INTEGRATORS: dict[str, type[FastIntegrator]] = {
     "analytic_gaussian": AnalyticGaussianIntegrator,
     "bounded_laplace": BoundedLaplaceIntegrator,
     "bounded_laplace_is": BoundedLaplaceISIntegrator,
+    "bounded_student_is": BoundedStudentISIntegrator,
     "gauss_hermite": GaussHermiteIntegrator,
     "grid": GridIntegrator,
     "nautilus": NautilusIntegrator,

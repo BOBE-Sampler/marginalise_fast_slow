@@ -38,6 +38,7 @@ from marg_fast_slow.types import (
     IntegratorState,
     MarginalResult,
 )
+from marg_fast_slow.utils import JaxDirectionalDerivatives
 
 PLANCK_2018_PLIK_TTTEEE_LOWL_LOWE = "planck_2018_plik_ttteee_lowl_lowe"
 
@@ -690,6 +691,7 @@ class ClipyPlanckMarginalized(Likelihood):
         self._batch_log_density = jax.jit(
             jax.vmap(log_density, in_axes=(None, 0))
         )
+        self._directional_derivatives = JaxDirectionalDerivatives(log_density)
 
     def _theory_cls(self):
         spectra = self.provider.get_Cl(ell_factor=False, units="FIRASmuK2")
@@ -758,6 +760,9 @@ class ClipyPlanckMarginalized(Likelihood):
             ),
             gradient=lambda fast: self._gradient(theory, fast),
             hessian=lambda fast: self._hessian(theory, fast),
+            directional_derivatives=lambda fast, directions: (
+                self._directional_derivatives((theory,), fast, directions)
+            ),
             metadata={
                 "derivative_source": "JAX clipy fast conditional",
                 "normalization": self.normalization_info,

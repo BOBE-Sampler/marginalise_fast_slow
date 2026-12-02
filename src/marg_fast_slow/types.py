@@ -48,6 +48,9 @@ class FastProblem:
     value_and_gradient: ValueAndGradient | None = None
     gradient: Callable[[Array], Array] | None = None
     hessian: Callable[[Array], Array] | None = None
+    # ``directional_derivatives(x, directions)`` returns the second and fourth
+    # derivatives of ``log_density`` along each row of ``directions`` at ``x``.
+    directional_derivatives: Callable[[Array, Array], tuple[Array, Array]] | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -112,6 +115,29 @@ class FastProblem:
         else:
             gradient = jax.grad(self.log_density)(x)
         return jnp.asarray(gradient, dtype=jnp.float64)
+
+    def directional_derivatives_at(self, x: Array, directions: Array):
+        """Second and fourth derivatives of ``log_density`` along each direction.
+
+        Uses the supplied ``directional_derivatives`` when present. Otherwise
+        the generic JAX version is traced for this problem, which compiles on
+        every call.
+        """
+
+        x = jnp.asarray(x, dtype=jnp.float64)
+        directions = jnp.asarray(directions, dtype=jnp.float64)
+        if self.directional_derivatives is not None:
+            second, fourth = self.directional_derivatives(x, directions)
+        else:
+            from .utils import JaxDirectionalDerivatives
+
+            second, fourth = JaxDirectionalDerivatives(
+                lambda y: self.log_density(y)
+            )((), x, directions)
+        return (
+            jnp.asarray(second, dtype=jnp.float64),
+            jnp.asarray(fourth, dtype=jnp.float64),
+        )
 
     def hessian_at(self, x: Array):
         x = jnp.asarray(x, dtype=jnp.float64)

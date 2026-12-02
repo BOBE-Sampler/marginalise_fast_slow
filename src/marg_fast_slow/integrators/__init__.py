@@ -13,6 +13,7 @@ from .laplace import (
     BoundedLaplaceIntegrator,
 )
 from .nested import NautilusIntegrator
+from .student_is import BoundedStudentISIntegrator
 from .vegas import VegasIntegrator
 from ..types import IntegrationFailure
 
@@ -20,6 +21,7 @@ __all__ = [
     "AnalyticGaussianIntegrator",
     "BoundedLaplaceISIntegrator",
     "BoundedLaplaceIntegrator",
+    "BoundedStudentISIntegrator",
     "FastIntegrator",
     "GaussHermiteIntegrator",
     "GridIntegrator",

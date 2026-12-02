@@ -341,3 +341,90 @@ def log_weight_summary(log_weights) -> dict[str, float]:
 
 def in_box_fraction(samples, bounds) -> float:
     return float(jnp.mean(in_bounds(samples, bounds)))
+
+
+def _line_derivatives_jet(log_density, x, direction):
+    """Second and fourth derivative of ``log_density(x + t v)`` at ``t = 0``.
+
+    Uses Taylor-mode autodiff. ``jet`` series terms are derivatives, so the
+    output terms are ``g'(0), g''(0), g'''(0), g''''(0)``.
+    """
+
+    from jax.experimental import jet
+
+    zero = jnp.zeros_like(direction)
+    _, series = jet.jet(log_density, (x,), ((direction, zero, zero, zero),))
+    return series[1], series[3]
+
+
+def _line_derivatives_jvp(log_density, x, direction):
+    """Same as :func:`_line_derivatives_jet` with nested forward-mode JVPs."""
+
+    def along(t):
+        return log_density(x + t * direction)
+
+    def derivative(function):
+        return lambda t: jax.jvp(function, (t,), (jnp.ones_like(t),))[1]
+
+    second = derivative(derivative(along))
+    fourth = derivative(derivative(second))
+    origin = jnp.zeros((), dtype=x.dtype)
+    return second(origin), fourth(origin)
+
+
+_LINE_DERIVATIVES = {"jet": _line_derivatives_jet, "jvp": _line_derivatives_jvp}
+
+
+def directional_derivatives(log_density, x, directions, *, mode: str = "jet"):
+    """Second and fourth directional derivatives at ``x`` along each row of
+    ``directions``, returned as two arrays of shape ``(n_directions,)``."""
+
+    line = _LINE_DERIVATIVES[mode]
+    x = jnp.asarray(x, dtype=jnp.float64)
+    directions = jnp.asarray(directions, dtype=jnp.float64)
+    return jax.vmap(lambda direction: line(log_density, x, direction))(directions)
+
+
+class JaxDirectionalDerivatives:
+    """Compiled second and fourth directional derivatives of a JAX log density.
+
+    ``log_density(*args, x)`` may take leading arguments, such as a theory
+    vector, so one compiled function serves every slow point. Taylor mode
+    (``jax.experimental.jet``) is tried first; if the density uses a
+    primitive without a jet rule, nested JVPs are used instead.
+    """
+
+    def __init__(self, log_density) -> None:
+        self._log_density = log_density
+        self._compiled: dict[str, object] = {}
+        self.mode: str | None = None
+
+    def _build(self, mode: str):
+        log_density = self._log_density
+
+        def evaluate(args, x, directions):
+            return directional_derivatives(
+                lambda y: log_density(*args, y), x, directions, mode=mode
+            )
+
+        return jax.jit(evaluate)
+
+    def __call__(self, args, x, directions):
+        modes = [self.mode] if self.mode is not None else ["jet", "jvp"]
+        error: Exception | None = None
+        for mode in modes:
+            if mode not in self._compiled:
+                self._compiled[mode] = self._build(mode)
+            try:
+                second, fourth = self._compiled[mode](tuple(args), x, directions)
+            except Exception as exc:  # noqa: BLE001
+                # jet lacks rules for some primitives (e.g. scatter) and
+                # reports this as NotImplementedError or KeyError at trace
+                # time. Only the jet attempt falls back; JVP errors propagate.
+                if mode != "jet" or self.mode is not None:
+                    raise
+                error = exc
+                continue
+            self.mode = mode
+            return second, fourth
+        raise error  # type: ignore[misc]

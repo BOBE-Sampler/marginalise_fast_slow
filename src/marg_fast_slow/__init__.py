@@ -22,6 +22,7 @@ from .integrators.laplace import (
     BoundedLaplaceIntegrator,
 )  # noqa: E402
 from .integrators.nested import NautilusIntegrator  # noqa: E402
+from .integrators.student_is import BoundedStudentISIntegrator  # noqa: E402
 from .integrators.vegas import VegasIntegrator  # noqa: E402
 from .integrators.factory import build_integrator  # noqa: E402
 from .likelihoods import (  # noqa: E402
@@ -49,6 +50,7 @@ __all__ = [
     "AnalyticGaussianIntegrator",
     "BoundedLaplaceISIntegrator",
     "BoundedLaplaceIntegrator",
+    "BoundedStudentISIntegrator",
     "FastIntegrator",
     "FastProblem",
     "FastSlowModel",
