@@ -32,6 +32,7 @@ from marg_fast_slow.types import (
     IntegrationFailure,
     MarginalResult,
 )
+from marg_fast_slow.utils import persistent_jit
 
 # name, reference, lower bound, upper bound. The order is the order exposed by
 # spt_candl_data.SPT3G_D1_TnE_multifreq and is deliberately kept explicit.
@@ -438,13 +439,13 @@ class CandlSPTMarginalized(Likelihood):
             parameters["Dl"] = theory
             return likelihood.log_like(parameters)
 
-        self._log_density = jax.jit(log_density)
-        self._value_and_gradient = jax.jit(
+        self._log_density = persistent_jit(log_density)
+        self._value_and_gradient = persistent_jit(
             jax.value_and_grad(log_density, argnums=1)
         )
-        self._gradient = jax.jit(jax.grad(log_density, argnums=1))
-        self._hessian = jax.jit(jax.hessian(log_density, argnums=1))
-        self._batch_log_density = jax.jit(
+        self._gradient = persistent_jit(jax.grad(log_density, argnums=1))
+        self._hessian = persistent_jit(jax.hessian(log_density, argnums=1))
+        self._batch_log_density = persistent_jit(
             jax.vmap(log_density, in_axes=(None, 0))
         )
 

@@ -2,6 +2,7 @@ import json
 import math
 from types import ModuleType
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -21,12 +22,14 @@ class _FakeClipyLikelihood:
 
     def __init__(self, name):
         self.name = name
+        self.trace_calls = 0
         self.lmax = np.asarray([4, -1, -1, -1, -1, -1])
         self.extra_parameter_names = (
             ("x", "y", "fixed") if name == "highl" else ("y",)
         )
 
     def __call__(self, theory, nuisance):
+        self.trace_calls += 1
         if self.name == "highl":
             return -0.5 * (nuisance["x"] - theory[0, 2]) ** 2
         if self.name == "lowT":
@@ -169,3 +172,39 @@ def test_clipy_composite_owns_each_prior_once(fake_clipy, tmp_path):
     assert normalized.last_result.diagnostics[
         "slow_point_evaluation_seconds"
     ] == pytest.approx(record["slow_point_evaluation_seconds"])
+
+
+def test_clipy_compiled_functions_survive_jax_clear_caches(fake_clipy):
+    likelihood = ClipyPlanckMarginalized(_info(fake_clipy, "normalized"))
+    likelihood.provider = _FakeProvider()
+
+    fast = np.asarray([0.5, 0.5])
+    problem = likelihood._make_fast_problem()
+    val1 = problem.evaluate(fast)
+    vg1 = problem.value_and_gradient(fast)
+    g1 = problem.gradient(fast)
+    h1 = problem.hessian(fast)
+    logp1 = likelihood.logp()
+    comp1 = likelihood.component_loglikes(fast)
+
+    traces_after_first = {
+        name: comp.trace_calls
+        for name, comp in likelihood.clipy_likelihoods.items()
+    }
+
+    jax.clear_caches()
+
+    problem2 = likelihood._make_fast_problem()
+    assert problem2.evaluate(fast) == pytest.approx(val1)
+    assert problem2.value_and_gradient(fast)[0] == pytest.approx(vg1[0])
+    np.testing.assert_allclose(problem2.value_and_gradient(fast)[1], vg1[1])
+    np.testing.assert_allclose(problem2.gradient(fast), g1)
+    np.testing.assert_allclose(problem2.hessian(fast), h1)
+    assert likelihood.logp() == pytest.approx(logp1)
+    assert likelihood.component_loglikes(fast) == pytest.approx(comp1)
+
+    traces_after_clear = {
+        name: comp.trace_calls
+        for name, comp in likelihood.clipy_likelihoods.items()
+    }
+    assert traces_after_clear == traces_after_first

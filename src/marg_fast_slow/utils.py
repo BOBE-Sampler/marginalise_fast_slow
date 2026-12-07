@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Mapping, Sequence
+from functools import wraps
+from typing import Any, Callable, Mapping, Sequence
 
 import jax
 import jax.numpy as jnp
@@ -341,3 +342,46 @@ def log_weight_summary(log_weights) -> dict[str, float]:
 
 def in_box_fraction(samples, bounds) -> float:
     return float(jnp.mean(in_bounds(samples, bounds)))
+
+
+def persistent_jit(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Lazily AOT-compile ``fn`` so executables survive ``jax.clear_caches()``.
+
+    Unlike plain ``jax.jit``, executables returned by
+    ``jax.jit(fn).lower(*args, **kwargs).compile()`` are retained directly by
+    the wrapper rather than in JAX's global compilation caches. Each distinct
+    input pytree / shape / dtype signature is compiled once on first call and
+    reused across global cache clears.
+    """
+
+    jitted = jax.jit(fn)
+    compiled_by_signature: dict[Any, Any] = {}
+
+    def _leaf_signature(value: Any):
+        if isinstance(value, jax.core.Tracer):
+            return None
+        if hasattr(value, "shape") and hasattr(value, "dtype"):
+            shape = value.shape
+            dtype = jax.dtypes.canonicalize_dtype(value.dtype)
+            return (shape, dtype)
+        array = np.asarray(value)
+        return (array.shape, jax.dtypes.canonicalize_dtype(array.dtype))
+
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        leaves, treedef = jax.tree_util.tree_flatten((args, kwargs))
+        leaf_sigs = []
+        for leaf in leaves:
+            sig = _leaf_signature(leaf)
+            if sig is None:
+                return jitted(*args, **kwargs)
+            leaf_sigs.append(sig)
+        key = (treedef, tuple(leaf_sigs), bool(jax.config.jax_enable_x64))
+        compiled = compiled_by_signature.get(key)
+        if compiled is None:
+            compiled = jitted.lower(*args, **kwargs).compile()
+            compiled_by_signature[key] = compiled
+        return compiled(*args, **kwargs)
+
+    wrapped.clear_cache = compiled_by_signature.clear  # type: ignore[attr-defined]
+    return wrapped

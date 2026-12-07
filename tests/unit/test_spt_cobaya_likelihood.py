@@ -2,6 +2,7 @@ import json
 import sys
 from types import ModuleType, SimpleNamespace
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -37,6 +38,7 @@ class _FakeCandlLike:
     def __init__(self, data_set, **options):
         self.data_set = data_set
         self.options = options
+        self.trace_calls = 0
         self.priors = [
             _FakePrior("tau", 0.05, 0.01**2),
             _FakePrior("x", 0.1, 0.7**2),
@@ -44,6 +46,7 @@ class _FakeCandlLike:
         self.required_prior_parameters = ["tau", "x"]
 
     def log_like(self, parameters):
+        self.trace_calls += 1
         target = parameters["Dl"]["TT"][0] / 10.0
         data_loglike = -0.5 * (parameters["x"] - target) ** 2
         prior_terms = (prior.log_like(parameters) for prior in self.priors)
@@ -148,3 +151,29 @@ def test_fast_configuration_must_match_candl(fake_candl):
     }
     with pytest.raises(ValueError, match="does not match candl"):
         CandlSPTMarginalized(info)
+
+
+def test_spt_compiled_functions_survive_jax_clear_caches(fake_candl):
+    likelihood = CandlSPTMarginalized(_likelihood_info())
+    likelihood.provider = _FakeProvider()
+
+    fast = np.asarray([0.2])
+    problem = likelihood._make_fast_problem()
+    val1 = problem.evaluate(fast)
+    vg1 = problem.value_and_gradient(fast)
+    g1 = problem.gradient(fast)
+    h1 = problem.hessian(fast)
+    logp1 = likelihood.logp()
+
+    traces_after_first = likelihood.candl_like.trace_calls
+
+    jax.clear_caches()
+
+    problem2 = likelihood._make_fast_problem()
+    assert problem2.evaluate(fast) == pytest.approx(val1)
+    assert problem2.value_and_gradient(fast)[0] == pytest.approx(vg1[0])
+    np.testing.assert_allclose(problem2.value_and_gradient(fast)[1], vg1[1])
+    np.testing.assert_allclose(problem2.gradient(fast), g1)
+    np.testing.assert_allclose(problem2.hessian(fast), h1)
+    assert likelihood.logp() == pytest.approx(logp1)
+    assert likelihood.candl_like.trace_calls == traces_after_first

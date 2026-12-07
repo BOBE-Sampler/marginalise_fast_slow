@@ -13,6 +13,7 @@ from marg_fast_slow.utils import (
     in_bounds,
     in_box_fraction,
     normalised_log_weights,
+    persistent_jit,
     regularise_hessian_precision,
 )
 
@@ -85,3 +86,39 @@ def test_gaussian_proposal_and_weight_diagnostics():
     np.testing.assert_allclose(jnp.sum(jnp.exp(normalised_log_weights(log_weights))), 1.0)
     np.testing.assert_allclose(effective_sample_size(log_weights), 1.6)
     assert in_box_fraction(samples, np.array([[-10.0, 10.0]])) == 1.0
+
+
+def test_persistent_jit_survives_jax_clear_caches():
+    traces = {"count": 0}
+
+    @persistent_jit
+    def fn(theory, fast):
+        traces["count"] += 1
+        return jnp.sum(theory["tt"] * fast)
+
+    theory = {"tt": jnp.array([1.0, 2.0, 3.0])}
+    fast_jax = jnp.array([0.5, 1.0, 1.5])
+    fast_np = np.array([2.0, 3.0, 4.0], dtype=float)
+
+    assert float(fn(theory, fast_jax)) == 7.0
+    assert traces["count"] == 1
+
+    jax.clear_caches()
+    assert float(fn({"tt": jnp.array([2.0, 2.0, 2.0])}, fast_np)) == 18.0
+    assert traces["count"] == 1
+
+    # Distinct shape compiles once and also survives jax.clear_caches().
+    assert float(fn({"tt": jnp.ones(2)}, jnp.ones(2))) == 2.0
+    assert traces["count"] == 2
+    jax.clear_caches()
+    assert float(fn({"tt": jnp.ones(2) * 3.0}, jnp.ones(2))) == 6.0
+    assert traces["count"] == 2
+
+    # Outer JAX transformations (tracing) fall back cleanly.
+    grad_fn = jax.grad(lambda x: fn(theory, x))
+    np.testing.assert_allclose(grad_fn(fast_jax), [1.0, 2.0, 3.0])
+
+    # Explicit clear_cache() drops the retained executables.
+    fn.clear_cache()
+    assert float(fn(theory, fast_jax)) == 7.0
+    assert traces["count"] > 2

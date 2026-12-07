@@ -38,6 +38,7 @@ from marg_fast_slow.types import (
     IntegratorState,
     MarginalResult,
 )
+from marg_fast_slow.utils import persistent_jit
 
 PLANCK_2018_PLIK_TTTEEE_LOWL_LOWE = "planck_2018_plik_ttteee_lowl_lowe"
 
@@ -679,15 +680,15 @@ class ClipyPlanckMarginalized(Likelihood):
                 fast
             )
 
-        self._data_components = jax.jit(data_components)
-        self._raw_fast_logprior = jax.jit(raw_fast_logprior)
-        self._log_density = jax.jit(log_density)
-        self._value_and_gradient = jax.jit(
+        self._data_components = persistent_jit(data_components)
+        self._raw_fast_logprior = persistent_jit(raw_fast_logprior)
+        self._log_density = persistent_jit(log_density)
+        self._value_and_gradient = persistent_jit(
             jax.value_and_grad(log_density, argnums=1)
         )
-        self._gradient = jax.jit(jax.grad(log_density, argnums=1))
-        self._hessian = jax.jit(jax.hessian(log_density, argnums=1))
-        self._batch_log_density = jax.jit(
+        self._gradient = persistent_jit(jax.grad(log_density, argnums=1))
+        self._hessian = persistent_jit(jax.hessian(log_density, argnums=1))
+        self._batch_log_density = persistent_jit(
             jax.vmap(log_density, in_axes=(None, 0))
         )
 
