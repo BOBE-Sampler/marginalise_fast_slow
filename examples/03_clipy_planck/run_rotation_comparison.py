@@ -33,7 +33,6 @@ from copy import deepcopy
 import hashlib
 import importlib.util
 import json
-import math
 import os
 from pathlib import Path
 import subprocess
@@ -159,21 +158,22 @@ def load_covariance(root, parameters):
 def rotation_config(method, names, base, covariance, args):
     if method == "no_rotation":
         return None
+    if method == "static_lcdm":
+        return {
+            "covariance": covariance,
+            "initial_dims": [names.index(name) for name in base],
+        }
     config = {
-        "update_dims": list(range(len(names))),
         "update_step": args.rotation_update_step,
-        "max_updates": (
-            0 if method == "static_lcdm" else args.rotation_max_updates
-        ),
+        "max_updates": args.rotation_max_updates,
         "kl_threshold": args.rotation_kl_threshold,
     }
     if args.rotation_acq_threshold is not None:
         config["acq_threshold"] = args.rotation_acq_threshold
-    if method in ("static_lcdm", "adaptive_lcdm"):
+    if method == "adaptive_lcdm":
         config.update(
-            initial_covariance=covariance,
+            covariance=covariance,
             initial_dims=[names.index(name) for name in base],
-            covariance_space="physical",
         )
     return config
 
@@ -236,40 +236,6 @@ def parser():
 
 
 def validate(args):
-    for key in (
-        "min_evals",
-        "max_evals",
-        "rotation_update_step",
-        "rotation_max_updates",
-        "num_hmc_warmup",
-        "num_hmc_samples",
-        "mc_points_size",
-        "num_chains",
-        "batch_size",
-    ):
-        if getattr(args, key) < 1:
-            raise ValueError(f"--{key.replace('_', '-')} must be positive")
-    for key in ("n_cobaya_init", "n_sobol_init"):
-        if getattr(args, key) < 0:
-            raise ValueError(f"--{key.replace('_', '-')} must be non-negative")
-    if args.n_sobol_init < 2:
-        raise ValueError("--n-sobol-init must be at least 2 (BOBE's minimum)")
-    if args.min_evals > args.max_evals:
-        raise ValueError("--min-evals cannot exceed --max-evals")
-    if args.max_evals < args.n_cobaya_init + args.n_sobol_init:
-        raise ValueError("--max-evals must cover the initial point count")
-    for key in (
-        "logz_threshold",
-        "rotation_kl_threshold",
-        "rotation_acq_threshold",
-    ):
-        value = getattr(args, key)
-        if value is not None and (not math.isfinite(value) or value < 0):
-            raise ValueError(
-                f"--{key.replace('_', '-')} must be finite and non-negative"
-            )
-    if args.logz_threshold == 0:
-        raise ValueError("--logz-threshold must be positive")
     if len(set(args.seeds)) != len(args.seeds) or any(
         s < 0 or s >= 2**32 for s in args.seeds
     ):
@@ -331,14 +297,12 @@ def build_plan(args):
                         path=str(directory / f"integrator_{index}.jsonl"),
                         overwrite=False,
                     )
-            gp_kwargs = {
-                "lengthscale_prior": None,
-                "lengthscale_bounds": [1e-2, 4.0],
-                "noise": 1e-4,
+            kernel = {
+                "type": "rbf",
             }
-            rotation = rotation_config(method, names, base, covariance, args)
-            if rotation is not None:
-                gp_kwargs["kernel_rotation"] = rotation
+            transform = rotation_config(method, names, base, covariance, args)
+            if transform is not None:
+                kernel["input_transform"] = transform
             config = {
                 "schema_version": 1,
                 "method": method,
@@ -361,22 +325,28 @@ def build_plan(args):
                     if method in ("static_lcdm", "adaptive_lcdm")
                     else None
                 ),
+                "surrogate": {
+                    "type": "classifier_gp",
+                    "kernel": kernel,
+                    "classifier": args.clf_type,
+                },
+                "nested_sampler": {
+                    "type": "dynesty",
+                },
+                "mcmc_sampler": {
+                    "type": "nuts",
+                    "warmup_steps": args.num_hmc_warmup,
+                    "num_samples": args.num_hmc_samples,
+                    "num_chains": args.num_chains,
+                },
                 "bobe": {
                     "likelihood_name": f"{model}_seed_{seed}",
-                    "confidence_for_unbounded": 0.9999995,
                     "save_dir": str(directory),
-                    "save": True,
-                    "verbosity": "INFO",
                     "n_cobaya_init": args.n_cobaya_init,
                     "n_sobol_init": args.n_sobol_init,
-                    "optimizer": "scipy",
-                    "gp_kwargs": gp_kwargs,
-                    "use_clf": True,
-                    "clf_type": args.clf_type,
                     "seed": seed,
                 },
                 "run": {
-                    "acq": "wipstd",
                     "min_evals": args.min_evals,
                     "max_evals": args.max_evals,
                     "max_gp_size": args.max_evals,
@@ -384,12 +354,8 @@ def build_plan(args):
                     "fit_n_points": args.batch_size,
                     "batch_size": args.batch_size,
                     "ns_n_points": args.batch_size, # do ns at each step to get a more accurate convergence nevals estimate
-                    "num_hmc_warmup": args.num_hmc_warmup,
-                    "num_hmc_samples": args.num_hmc_samples,
                     "mc_points_size": args.mc_points_size,
-                    "num_chains": args.num_chains,
                     "logz_threshold": args.logz_threshold,
-                    "do_final_ns": False,
                 },
             }
             runs.append(config)
@@ -419,16 +385,20 @@ def resume_key(config):
 
 def shared_settings(config):
     """Settings that must agree even when adding methods/seeds later."""
+    surrogate = deepcopy(config["surrogate"])
+    surrogate["kernel"].pop("input_transform", None)
     bobe = deepcopy(config["bobe"])
     for key in ("likelihood_name", "save_dir", "seed"):
         bobe.pop(key)
-    bobe["gp_kwargs"].pop("kernel_rotation", None)
     run = dict(config["run"])
     run.pop("max_evals", None)
     return {
         "model_key": config["model_key"],
         "source_sha256": config["source_sha256"],
         "python": config["python"],
+        "surrogate": surrogate,
+        "nested_sampler": deepcopy(config["nested_sampler"]),
+        "mcmc_sampler": deepcopy(config["mcmc_sampler"]),
         "bobe": bobe,
         "run": run,
     }
@@ -450,10 +420,11 @@ def validate_comparison(plan, entries):
                 f" not {first['model_key']}; drop --output-dir to use the"
                 " per-model default"
             )
-        if config["bobe"]["clf_type"] != first["bobe"]["clf_type"]:
+        if config["surrogate"]["classifier"] != first["surrogate"]["classifier"]:
             raise ValueError(
-                f"Output directory already holds {config['bobe']['clf_type']}"
-                f" runs, not {first['bobe']['clf_type']}; drop --output-dir"
+                f"Output directory already holds"
+                f" {config['surrogate']['classifier']} runs, not"
+                f" {first['surrogate']['classifier']}; drop --output-dir"
                 " to use the per-classifier default"
             )
         if shared_settings(config) != common:
@@ -467,17 +438,12 @@ def validate_comparison(plan, entries):
                     "LCDM covariance sources differ within the comparison"
                 )
             covariance_source = source
-        rotation = config["bobe"]["gp_kwargs"].get("kernel_rotation")
-        if rotation and rotation["max_updates"] > 0:
+        transform = config["surrogate"]["kernel"].get("input_transform")
+        if transform and transform.get("max_updates", 0) > 0:
             controls = {
                 k: v
-                for k, v in rotation.items()
-                if k
-                not in (
-                    "initial_covariance",
-                    "initial_dims",
-                    "covariance_space",
-                )
+                for k, v in transform.items()
+                if k not in ("covariance", "initial_dims")
             }
             if adaptive is not None and controls != adaptive:
                 raise ValueError(
@@ -519,28 +485,78 @@ def run_state(config, resume):
     return "resume" if Path(f"{result_root(config)}.pkl").is_file() else "retry"
 
 
+def build_classifier(clf_type):
+    from BOBE import EllipsoidClassifier, MLPClassifier, SVMClassifier
+
+    classifiers = {
+        "svm": SVMClassifier,
+        "ellipsoid": EllipsoidClassifier,
+        "nn": MLPClassifier,
+    }
+    if clf_type not in classifiers:
+        raise ValueError(f"Unsupported classifier type: {clf_type}")
+    return classifiers[clf_type]()
+
+
+def build_surrogate(surrogate_cfg):
+    from BOBE import ClassifierGP, PrincipalAxesTransform, RBFKernel
+
+    kernel_cfg = deepcopy(surrogate_cfg["kernel"])
+    transform_cfg = kernel_cfg.pop("input_transform", None)
+    input_transform = (
+        PrincipalAxesTransform(**transform_cfg)
+        if transform_cfg is not None
+        else None
+    )
+    kernel_type = kernel_cfg.pop("type", "rbf")
+    if kernel_type != "rbf":
+        raise ValueError(f"Unsupported kernel type: {kernel_type}")
+    kernel = RBFKernel(**kernel_cfg, input_transform=input_transform)
+    return ClassifierGP(
+        kernel=kernel,
+        classifier=build_classifier(surrogate_cfg["classifier"]),
+    )
+
+
+def build_nested_sampler(sampler_cfg):
+    from BOBE import DynestySampler
+
+    cfg = deepcopy(sampler_cfg)
+    sampler_type = cfg.pop("type", "dynesty")
+    if sampler_type != "dynesty":
+        raise ValueError(f"Unsupported nested sampler type: {sampler_type}")
+    return DynestySampler(**cfg)
+
+
+def build_mcmc_sampler(sampler_cfg):
+    from BOBE import NUTSSampler
+
+    cfg = deepcopy(sampler_cfg)
+    sampler_type = cfg.pop("type", "nuts")
+    if sampler_type != "nuts":
+        raise ValueError(f"Unsupported MCMC sampler type: {sampler_type}")
+    return NUTSSampler(**cfg)
+
+
 def run_worker(path, resume):
     config = json.loads(path.read_text())
-    # BOBE's NUTS implementation needs one device when using one chain.
-    host_devices = (
-        1 if config["run"]["num_chains"] == 1 else (os.cpu_count() or 1)
-    )
+    num_chains = config["mcmc_sampler"]["num_chains"]
+    host_devices = 1 if num_chains == 1 else (os.cpu_count() or 1)
     os.environ.setdefault(
         "XLA_FLAGS",
         f"--xla_force_host_platform_device_count={host_devices}",
     )
     from BOBE import BOBE
 
-    if config["run"]["num_chains"] == 1:
-        import jax
-
-        if jax.device_count() != 1:
-            raise ValueError(
-                "One-chain runs require XLA_FLAGS=--xla_force_host_platform_device_count=1"
-            )
+    gp = build_surrogate(config["surrogate"])
+    nested_sampler = build_nested_sampler(config["nested_sampler"])
+    mcmc_sampler = build_mcmc_sampler(config["mcmc_sampler"])
     kwargs = deepcopy(config["bobe"])
     kwargs.update(
         loglikelihood=str(path.parent / "model.yaml"),
+        gp=gp,
+        nested_sampler=nested_sampler,
+        mcmc_sampler=mcmc_sampler,
         resume=resume,
         resume_file=str(result_root(config)),
     )
@@ -628,23 +644,23 @@ def main(argv=None):
     print(
         f"Python: {sys.executable}\nModel: {first['model_key']}"
         f" (extension: {', '.join(first['extension_parameters'])})"
-        f"\nClassifier: {first['bobe']['clf_type']}\nOutput: {output}"
+        f"\nClassifier: {first['surrogate']['classifier']}\nOutput: {output}"
         f"\nRuns: {len(plan)}",
         flush=True,
     )
     for config, state in zip(plan, states):
-        rotation = config["bobe"]["gp_kwargs"].get("kernel_rotation")
+        transform = config["surrogate"]["kernel"].get("input_transform")
         print(
             f"{config['method']:22} seed={config['seed']} {state}: {result_root(config)}"
         )
         if args.dry_run:
-            display = deepcopy(rotation)
-            if display and "initial_covariance" in display:
-                size = len(display["initial_covariance"])
-                display["initial_covariance"] = (
+            display = deepcopy(transform)
+            if display and "covariance" in display:
+                size = len(display["covariance"])
+                display["covariance"] = (
                     f"{size}x{size} physical covariance (validated)"
                 )
-            print("  kernel_rotation:", json.dumps(display))
+            print("  input_transform:", json.dumps(display))
     if args.dry_run:
         print(
             "Dry run complete; no files written and no likelihoods evaluated."

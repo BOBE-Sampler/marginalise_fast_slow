@@ -62,29 +62,9 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _positive(parser: argparse.ArgumentParser, name: str, value: int) -> None:
-    if value < 1:
-        parser.error(f"{name} must be positive")
-
-
-def _non_negative(
-    parser: argparse.ArgumentParser, name: str, value: int
-) -> None:
-    if value < 0:
-        parser.error(f"{name} must be non-negative")
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    _non_negative(parser, "--n-cobaya-init", args.n_cobaya_init)
-    _non_negative(parser, "--n-sobol-init", args.n_sobol_init)
-    if args.n_cobaya_init + args.n_sobol_init == 0:
-        parser.error("at least one initial point source must be enabled")
-    _positive(parser, "--min-evals", args.min_evals)
-    _positive(parser, "--max-evals", args.max_evals)
-    if args.min_evals > args.max_evals:
-        parser.error("--min-evals cannot exceed --max-evals")
 
     run_name = args.name or args.yaml.stem
     output_dir = args.output_dir.expanduser().resolve()
@@ -94,35 +74,44 @@ def main(argv: Sequence[str] | None = None) -> int:
         "XLA_FLAGS",
         f"--xla_force_host_platform_device_count={os.cpu_count() or 1}",
     )
-    from BOBE import BOBE
+    from BOBE import (
+        BOBE,
+        ClassifierGP,
+        DynestySampler,
+        EllipsoidClassifier,
+        NUTSSampler,
+        RBFKernel,
+    )
 
     print(f"Cobaya input: {args.yaml}")
     print(f"BOBE output: {resume_root}")
     print(f"Resume: {args.resume}")
 
+    kernel = RBFKernel()
+    gp = ClassifierGP(
+        kernel=kernel,
+        classifier=EllipsoidClassifier(),
+    )
+    nested_sampler = DynestySampler()
+    mcmc_sampler = NUTSSampler(
+        warmup_steps=1_024,
+        num_samples=4_096,
+        num_chains=6,
+    )
     bobe = BOBE(
         loglikelihood=str(args.yaml),
         likelihood_name=run_name,
-        confidence_for_unbounded=0.9999995,
+        gp=gp,
+        nested_sampler=nested_sampler,
+        mcmc_sampler=mcmc_sampler,
         resume=args.resume,
         resume_file=str(resume_root),
         save_dir=str(output_dir),
-        save=True,
-        verbosity="INFO",
         n_cobaya_init=args.n_cobaya_init,
         n_sobol_init=args.n_sobol_init,
-        optimizer="scipy",
-        gp_kwargs={
-            "lengthscale_prior": None,
-            "lengthscale_bounds": [1.0e-2, 4.0],
-            "noise": 1.0e-4,
-        },
-        use_clf=True,
-        clf_type="ellipsoid",
         seed=args.seed,
     )
     results = bobe.run(
-        acq="wipstd",
         min_evals=args.min_evals,
         max_evals=args.max_evals,
         max_gp_size=1_000,
@@ -130,12 +119,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         fit_n_points=10,
         batch_size=5,
         ns_n_points=10,
-        num_hmc_warmup=1_024,
-        num_hmc_samples=4_096,
         mc_points_size=512,
-        num_chains=4,
         logz_threshold=0.5,
-        do_final_ns=True,
     )
 
     if results is None:

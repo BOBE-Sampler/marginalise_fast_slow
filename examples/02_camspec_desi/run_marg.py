@@ -17,7 +17,14 @@ from jax_camspec import build_model
 
 
 def main() -> None:
-    from BOBE import BOBE
+    from BOBE import (
+        BOBE,
+        ClassifierGP,
+        DynestySampler,
+        NUTSSampler,
+        RBFKernel,
+        SVMClassifier,
+    )
     import matplotlib
 
     matplotlib.use("Agg")
@@ -38,27 +45,30 @@ def main() -> None:
         f"({cfg.INTEGRATOR.method} fast marginalisation) ==="
     )
     start = time.time()
+    kernel = RBFKernel()
+    gp = ClassifierGP(
+        kernel=kernel,
+        classifier=SVMClassifier(),
+    )
+    nested_sampler = DynestySampler()
+    mcmc_sampler = NUTSSampler(
+        warmup_steps=1024,
+        num_samples=4096,
+        num_chains=6,
+    )
     bobe = BOBE(
         loglikelihood=likelihood,
         likelihood_name=cfg.NAME,
+        gp=gp,
+        nested_sampler=nested_sampler,
+        mcmc_sampler=mcmc_sampler,
         resume=True,
         resume_file=os.path.join(cfg.RESULTS_DIR, cfg.NAME),
         save_dir=cfg.RESULTS_DIR,
-        save=True,
-        verbosity="INFO",
         n_sobol_init=16,
-        optimizer="scipy",
-        gp_kwargs={
-            "lengthscale_prior": None,
-            "lengthscale_bounds": [1e-2, 4.0],
-            "noise": 1e-6,
-        },
-        use_clf=True,
-        clf_type="svm",
         seed=42,
     )
     results = bobe.run(
-        acq="wipstd",
         min_evals=150,
         max_evals=500,
         max_gp_size=1000,
@@ -66,12 +76,8 @@ def main() -> None:
         fit_n_points=10,
         batch_size=5,
         ns_n_points=10,
-        num_hmc_warmup=512,
-        num_hmc_samples=4096,
         mc_points_size=512,
-        num_chains=6,
         logz_threshold=0.25,
-        do_final_ns=True,
     )
     if results is None:
         return
