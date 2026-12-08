@@ -1,5 +1,7 @@
 # marg_fast_slow
 
+(Currently in development)
+
 `marg_fast_slow` provides reusable utilities for marginalising fast nuisance
 parameters from cosmological likelihoods.  The package is designed around a
 small core API:
