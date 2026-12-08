@@ -8,7 +8,7 @@ likelihood:
     fast_parameter_preset: spt3g_d1_tne
     external_prior_parameters: [tau]
     normalization: normalized
-    batch_size: 512
+    batch_size: 256
     diagnostics:
       path: results/SPT_D1_TnE_MUSE_PACT_BAODR2_w0wa_marginalized_integrator_diagnostics.jsonl
       overwrite: true

@@ -27,6 +27,7 @@ from marg_fast_slow.utils import (  # noqa: E402
 )
 
 HERE = Path(__file__).resolve().parent
+DEFAULT_RESULTS_DIR = HERE / "results"
 LIKELIHOOD_NAME = "marg_fast_slow.cobaya_likelihoods.ClipyPlanckMarginalized"
 
 def resolve_yaml(value: str) -> Path:
@@ -239,8 +240,11 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         type=Path,
         default=None,
-        help="input GetDist root for slow posterior samples "
-        "(default: results/<YAML stem>)",
+        help=(
+            "explicit input GetDist root for slow posterior samples "
+            "(default: <results-dir>/<yaml-stem>/seed_<seed>/clf_<clf>/"
+            "<name>_seed_<seed>_clf_<clf>)"
+        ),
     )
     parser.add_argument(
         "--bobe-root",
@@ -248,7 +252,36 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="BOBE_ROOT",
         type=Path,
         default=None,
-        help="input GetDist root (alternative to the positional argument)",
+        help="explicit input GetDist root (alternative to the positional argument)",
+    )
+    parser.add_argument(
+        "--results-dir",
+        type=Path,
+        default=DEFAULT_RESULTS_DIR,
+        help=(
+            "base BOBE results directory used with --seed and --clf "
+            f"(default: {DEFAULT_RESULTS_DIR})"
+        ),
+    )
+    parser.add_argument(
+        "--name",
+        default=None,
+        help=(
+            "base run name before appending _seed_<seed>_clf_<clf> "
+            "(default: YAML filename without its extension)"
+        ),
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=42,
+        help="BOBE run seed to load (default: 42)",
+    )
+    parser.add_argument(
+        "--clf",
+        choices=["ellipsoid", "svm"],
+        default="ellipsoid",
+        help="classifier type of the BOBE run to load (default: ellipsoid)",
     )
     parser.add_argument(
         "--output-root",
@@ -258,10 +291,36 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--n-slow", type=int, default=256)
     parser.add_argument("--n-fast", type=int, default=512)
-    parser.add_argument("--seed", type=int, default=123)
+    parser.add_argument(
+        "--resample-seed",
+        type=int,
+        default=123,
+        help="random seed for conditional nuisance resampling (default: 123)",
+    )
     parser.add_argument("--min-ess", type=float, default=0.25)
     parser.add_argument("--warn-ess-fraction", type=float, default=0.01)
     return parser
+
+
+def default_bobe_root(
+    yaml_path: Path,
+    results_dir: Path,
+    *,
+    seed: int,
+    clf: str,
+    name: str | None = None,
+) -> Path:
+    yaml_stem = yaml_path.stem
+    base_name = name or yaml_stem
+    suffix = f"_seed_{seed}_clf_{clf}"
+    run_name = base_name if base_name.endswith(suffix) else f"{base_name}{suffix}"
+    return (
+        results_dir.expanduser().resolve()
+        / yaml_stem
+        / f"seed_{seed}"
+        / f"clf_{clf}"
+        / run_name
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -284,7 +343,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     bobe_root = resolve_bobe_root(
         supplied_bobe_root
         if supplied_bobe_root is not None
-        else HERE / "results" / args.yaml.stem
+        else default_bobe_root(
+            args.yaml,
+            args.results_dir,
+            seed=args.seed,
+            clf=args.clf,
+            name=args.name,
+        )
     )
     output_root = (
         args.output_root.expanduser().resolve()
@@ -292,11 +357,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         else bobe_root.parent
         / f"{bobe_root.name}_joint_resampled_bounded_laplace_is"
     )
+    print(f"Cobaya input: {args.yaml}")
+    print(f"BOBE input: {bobe_root}")
+    print(f"Output root: {output_root}")
+
     bobe_load_root = f"{bobe_root}/" if bobe_root.is_dir() else str(bobe_root)
     bobe = loadMCSamples(
         bobe_load_root, no_cache=True, settings={"ignore_rows": 0}
     )
-    model = _build_model(args.yaml, args.n_fast, args.seed)
+    model = _build_model(args.yaml, args.n_fast, args.resample_seed)
     likelihood = model.likelihood[LIKELIHOOD_NAME]
     slow_names = tuple(model.parameterization.sampled_params())
     bobe_names = bobe.getParamNames().list()
@@ -313,12 +382,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         slow_samples,
         slow_weights,
         n_slow=args.n_slow,
-        seed=args.seed,
+        seed=args.resample_seed,
         min_ess=args.min_ess,
         warn_ess_fraction=args.warn_ess_fraction,
     )
     unweighted_joint = _resample_unweighted(
-        joint, weights, args.n_slow, args.seed + 2
+        joint, weights, args.n_slow, args.resample_seed + 2
     )
     labels = model.parameterization.labels()
     slow_labels = tuple(labels.get(name, name) for name in slow_names)
