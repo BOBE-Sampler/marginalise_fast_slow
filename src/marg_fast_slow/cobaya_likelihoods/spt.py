@@ -234,7 +234,7 @@ class CandlSPTMarginalized(MarginalizedCobayaLikelihood):
 
     preset: str | None = "spt3g_d1_tne"
     fast_parameters: Mapping[str, Any] | None = None
-    batch_size: int = 512
+    batch_size: int = 256
     normalization: str = "normalized"
     integrator: Any = {
         "method": "bounded_laplace_is",

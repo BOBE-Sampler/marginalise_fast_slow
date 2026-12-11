@@ -5,7 +5,7 @@
 likelihood:
   marg_fast_slow.cobaya_likelihoods.CandlSPTMarginalized:
     data_set_file: spt_candl_data.SPT3G_D1_TnE_multifreq
-    fast_parameter_preset: spt3g_d1_tne
+    preset: spt3g_d1_tne
     external_prior_parameters: [tau]
     normalization: normalized
     batch_size: 256
