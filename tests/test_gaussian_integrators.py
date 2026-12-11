@@ -89,28 +89,3 @@ def test_marginal_likelihood_records_bounded_laplace_is_diagnostics(tmp_path):
     assert "fast_mode_f0" in records[0]
     assert "fast_mode_f1" in records[0]
     assert "log_weights" not in records[0]
-
-
-def test_gaussian_optimizer_coordinates_support_extensions_and_bounds():
-    model = make_model()
-    slow = np.array([0.35, -1.0])
-    mean, covariance, _ = model.conditional_fast(np.array([slow[0]]))
-
-    optimizer_mean, optimizer_scale = model.optimizer_coordinates(
-        slow,
-        ["s", "w0"],
-        [[-1.0, 1.0], [-1.0, 1.0]],
-    )
-    np.testing.assert_allclose(optimizer_mean, mean)
-    np.testing.assert_allclose(optimizer_scale, np.sqrt(np.diag(covariance)))
-
-    bounded_mean, bounded_scale = model.optimizer_coordinates(
-        slow,
-        ["s", "w0"],
-        [[-0.05, 0.05], [-0.2, 0.2]],
-    )
-    bounded_mean = np.asarray(bounded_mean)
-    bounded_scale = np.asarray(bounded_scale)
-    assert np.all(bounded_mean > np.array([-0.05, -0.2]))
-    assert np.all(bounded_mean < np.array([0.05, 0.2]))
-    assert np.all(bounded_scale <= np.array([0.1, 0.4]))

@@ -1,4 +1,4 @@
-"""Shared types used by models, integrators, and adapters."""
+"""Shared types used by models and integrators."""
 
 from __future__ import annotations
 
