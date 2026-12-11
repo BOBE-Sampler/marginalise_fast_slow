@@ -4,19 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from dataclasses import replace
 import math
 from pathlib import Path
-import time
 from typing import Any
 
-import jax
 import jax.numpy as jnp
 import numpy as np
 
 try:
     from cobaya.input import get_default_info
-    from cobaya.likelihood import Likelihood
     from cobaya.likelihoods.base_classes.planck_clik import (
         get_data_path,
         load_clipy,
@@ -27,17 +23,15 @@ except ImportError as error:  # pragma: no cover - optional dependency guard
         "`pip install .[cobaya,clipy]`."
     ) from error
 
-from marg_fast_slow.integrators.factory import build_integrator
-from marg_fast_slow.cobaya_likelihoods._diagnostics import (
-    build_diagnostic_recorder,
-    record_diagnostic,
+from marg_fast_slow.cobaya_likelihoods.base import (
+    JaxFastConditional,
+    MarginalizedCobayaLikelihood,
+    merge_nested_mapping,
+    normal_confidence_bounds,
+    parse_fast_parameters,
+    resolve_normalization_mode,
 )
-from marg_fast_slow.types import (
-    FastProblem,
-    IntegrationFailure,
-    IntegratorState,
-    MarginalResult,
-)
+from marg_fast_slow.types import FastProblem
 
 PLANCK_2018_PLIK_TTTEEE_LOWL_LOWE = "planck_2018_plik_ttteee_lowl_lowe"
 
@@ -47,115 +41,48 @@ _COMPONENTS = {
     "lowE": "planck_2018_lowl.EE_clik",
 }
 
+
+def _uniform_param(reference: float, lo: float, hi: float) -> dict[str, Any]:
+    return {
+        "reference": reference,
+        "bounds": (lo, hi),
+        "prior": {"dist": "uniform", "min": lo, "max": hi},
+    }
+
+
+def _normal_param(loc: float, scale: float) -> dict[str, Any]:
+    return {
+        "reference": loc,
+        "bounds": normal_confidence_bounds(loc, scale),
+        "prior": {"dist": "norm", "loc": loc, "scale": scale},
+    }
+
+
 # Uniform bounds are the physical Cobaya priors. Normal-prior bounds are the
 # finite box returned by Cobaya at confidence 0.9999995. The density inside the
 # numerical box remains the ordinary, untruncated normal density.
 _FAST_PARAMETERS = {
-    "A_cib_217": {
-        "reference": 45.0,
-        "bounds": (0.0, 200.0),
-        "prior": {"dist": "uniform", "min": 0.0, "max": 200.0},
-    },
-    "xi_sz_cib": {
-        "reference": 0.55,
-        "bounds": (0.0, 1.0),
-        "prior": {"dist": "uniform", "min": 0.0, "max": 1.0},
-    },
-    "A_sz": {
-        "reference": 5.5,
-        "bounds": (0.0, 10.0),
-        "prior": {"dist": "uniform", "min": 0.0, "max": 10.0},
-    },
-    "ps_A_100_100": {
-        "reference": 250.0,
-        "bounds": (0.0, 400.0),
-        "prior": {"dist": "uniform", "min": 0.0, "max": 400.0},
-    },
-    "ps_A_143_143": {
-        "reference": 43.0,
-        "bounds": (0.0, 400.0),
-        "prior": {"dist": "uniform", "min": 0.0, "max": 400.0},
-    },
-    "ps_A_143_217": {
-        "reference": 42.0,
-        "bounds": (0.0, 400.0),
-        "prior": {"dist": "uniform", "min": 0.0, "max": 400.0},
-    },
-    "ps_A_217_217": {
-        "reference": 116.0,
-        "bounds": (0.0, 400.0),
-        "prior": {"dist": "uniform", "min": 0.0, "max": 400.0},
-    },
-    "ksz_norm": {
-        "reference": 2.7,
-        "bounds": (0.0, 10.0),
-        "prior": {"dist": "uniform", "min": 0.0, "max": 10.0},
-    },
-    "gal545_A_100": {
-        "reference": 8.6,
-        "bounds": (-1.4526256721449382, 18.652625672059735),
-        "prior": {"dist": "norm", "loc": 8.6, "scale": 2.0},
-    },
-    "gal545_A_143": {
-        "reference": 10.6,
-        "bounds": (0.5473743278550618, 20.652625672059735),
-        "prior": {"dist": "norm", "loc": 10.6, "scale": 2.0},
-    },
-    "gal545_A_143_217": {
-        "reference": 23.5,
-        "bounds": (-19.223659106615983, 66.22365910625386),
-        "prior": {"dist": "norm", "loc": 23.5, "scale": 8.5},
-    },
-    "gal545_A_217": {
-        "reference": 91.9,
-        "bounds": (-8.62625672144938, 192.42625672059734),
-        "prior": {"dist": "norm", "loc": 91.9, "scale": 20.0},
-    },
-    "galf_TE_A_100": {
-        "reference": 0.13,
-        "bounds": (-0.08110513911504372, 0.3411051391132544),
-        "prior": {"dist": "norm", "loc": 0.13, "scale": 0.042},
-    },
-    "galf_TE_A_100_143": {
-        "reference": 0.13,
-        "bounds": (-0.050947262098608864, 0.3109472620970752),
-        "prior": {"dist": "norm", "loc": 0.13, "scale": 0.036},
-    },
-    "galf_TE_A_100_217": {
-        "reference": 0.46,
-        "bounds": (0.007631844753477834, 0.912368155242688),
-        "prior": {"dist": "norm", "loc": 0.46, "scale": 0.09},
-    },
-    "galf_TE_A_143": {
-        "reference": 0.207,
-        "bounds": (-0.15489452419721775, 0.5688945241941503),
-        "prior": {"dist": "norm", "loc": 0.207, "scale": 0.072},
-    },
-    "galf_TE_A_143_217": {
-        "reference": 0.69,
-        "bounds": (0.23763184475347776, 1.1423681552426879),
-        "prior": {"dist": "norm", "loc": 0.69, "scale": 0.09},
-    },
-    "galf_TE_A_217": {
-        "reference": 1.938,
-        "bounds": (-0.7762089314791336, 4.652208931456128),
-        "prior": {"dist": "norm", "loc": 1.938, "scale": 0.54},
-    },
-    "calib_100T": {
-        "reference": 1.0002,
-        "bounds": (0.9966815810147492, 1.0037184189852209),
-        "prior": {"dist": "norm", "loc": 1.0002, "scale": 0.0007},
-    },
-    "calib_217T": {
-        "reference": 0.99805,
-        "bounds": (0.9947828966565528, 1.0013171033434194),
-        "prior": {"dist": "norm", "loc": 0.99805, "scale": 0.00065},
-    },
-    "A_planck": {
-        "reference": 1.0,
-        "bounds": (0.9874342179098188, 1.0125657820900746),
-        "prior": {"dist": "norm", "loc": 1.0, "scale": 0.0025},
-    },
+    "A_cib_217": _uniform_param(45.0, 0.0, 200.0),
+    "xi_sz_cib": _uniform_param(0.55, 0.0, 1.0),
+    "A_sz": _uniform_param(5.5, 0.0, 10.0),
+    "ps_A_100_100": _uniform_param(250.0, 0.0, 400.0),
+    "ps_A_143_143": _uniform_param(43.0, 0.0, 400.0),
+    "ps_A_143_217": _uniform_param(42.0, 0.0, 400.0),
+    "ps_A_217_217": _uniform_param(116.0, 0.0, 400.0),
+    "ksz_norm": _uniform_param(2.7, 0.0, 10.0),
+    "gal545_A_100": _normal_param(8.6, 2.0),
+    "gal545_A_143": _normal_param(10.6, 2.0),
+    "gal545_A_143_217": _normal_param(23.5, 8.5),
+    "gal545_A_217": _normal_param(91.9, 20.0),
+    "galf_TE_A_100": _normal_param(0.13, 0.042),
+    "galf_TE_A_100_143": _normal_param(0.13, 0.036),
+    "galf_TE_A_100_217": _normal_param(0.46, 0.09),
+    "galf_TE_A_143": _normal_param(0.207, 0.072),
+    "galf_TE_A_143_217": _normal_param(0.69, 0.09),
+    "galf_TE_A_217": _normal_param(1.938, 0.54),
+    "calib_100T": _normal_param(1.0002, 0.0007),
+    "calib_217T": _normal_param(0.99805, 0.00065),
+    "A_planck": _normal_param(1.0, 0.0025),
 }
 
 _FAST_LABELS = {
@@ -251,111 +178,6 @@ def _preset(name: str | None) -> dict[str, Any]:
         ) from error
 
 
-def _merge_mapping(
-    base: Mapping,
-    overrides: Mapping | None,
-    name: str,
-) -> dict:
-    result = deepcopy(dict(base))
-    if overrides is None:
-        return result
-    if not isinstance(overrides, Mapping):
-        raise TypeError(f"{name} must be a mapping")
-
-    def update(current, override):
-        if isinstance(current, Mapping) and isinstance(override, Mapping):
-            merged = deepcopy(dict(current))
-            for nested_key, nested_value in override.items():
-                merged[nested_key] = update(
-                    merged.get(nested_key), nested_value
-                )
-            return merged
-        return deepcopy(override)
-
-    for key, value in overrides.items():
-        result[str(key)] = update(result.get(key), value)
-    return result
-
-
-def _read_fast_parameters(settings: Mapping[str, Any]):
-    names = tuple(map(str, settings))
-    references = []
-    bounds = []
-    normal_indices = []
-    normal_names = []
-    normal_locs = []
-    normal_scales = []
-    uniform_names = []
-    uniform_log_volume = 0.0
-
-    for index, name in enumerate(names):
-        setting = settings[name]
-        if not isinstance(setting, Mapping):
-            raise TypeError(f"fast parameter {name!r} must be a mapping")
-        reference = float(setting.get("reference", setting.get("ref")))
-        parameter_bounds = setting.get("bounds")
-        if (
-            not isinstance(parameter_bounds, Sequence)
-            or len(parameter_bounds) != 2
-        ):
-            message = f"fast parameter {name!r} needs two finite bounds"
-            raise ValueError(message)
-        lower, upper = map(float, parameter_bounds)
-        valid = np.all(np.isfinite([reference, lower, upper]))
-        if not valid or lower >= upper:
-            raise ValueError(f"fast parameter {name!r} has invalid values")
-        if not lower <= reference <= upper:
-            raise ValueError(
-                f"fast parameter {name!r} reference is outside its bounds"
-            )
-
-        prior = setting.get("prior")
-        if not isinstance(prior, Mapping):
-            raise ValueError(f"fast parameter {name!r} needs a prior mapping")
-        distribution = str(prior.get("dist", "uniform")).strip().lower()
-        if distribution == "uniform":
-            prior_lower = float(prior.get("min", lower))
-            prior_upper = float(prior.get("max", upper))
-            if not np.allclose(
-                [prior_lower, prior_upper], [lower, upper], rtol=0.0, atol=0.0
-            ):
-                raise ValueError(
-                    f"uniform prior and integration bounds differ for {name!r}"
-                )
-            uniform_log_volume += math.log(upper - lower)
-            uniform_names.append(name)
-        elif distribution == "norm":
-            loc = float(prior["loc"])
-            scale = float(prior["scale"])
-            if not np.isfinite(loc) or not np.isfinite(scale) or scale <= 0.0:
-                raise ValueError(
-                    f"fast parameter {name!r} has invalid normal prior"
-                )
-            normal_indices.append(index)
-            normal_names.append(name)
-            normal_locs.append(loc)
-            normal_scales.append(scale)
-        else:
-            raise ValueError(
-                f"unsupported prior distribution {distribution!r} for {name!r}"
-            )
-
-        references.append(reference)
-        bounds.append((lower, upper))
-
-    return {
-        "names": names,
-        "reference": np.asarray(references, dtype=float),
-        "bounds": np.asarray(bounds, dtype=float),
-        "normal_indices": np.asarray(normal_indices, dtype=int),
-        "normal_names": tuple(normal_names),
-        "normal_locs": np.asarray(normal_locs, dtype=float),
-        "normal_scales": np.asarray(normal_scales, dtype=float),
-        "uniform_log_volume": float(uniform_log_volume),
-        "uniform_names": tuple(uniform_names),
-    }
-
-
 def _read_joint_priors(priors, fast_names: Sequence[str]):
     fast_names = tuple(fast_names)
     result = []
@@ -391,7 +213,7 @@ def _read_joint_priors(priors, fast_names: Sequence[str]):
     return tuple(result)
 
 
-class ClipyPlanckMarginalized(Likelihood):
+class ClipyPlanckMarginalized(MarginalizedCobayaLikelihood):
     """Marginalise Planck nuisance parameters inside a Cobaya likelihood."""
 
     preset: str | None = PLANCK_2018_PLIK_TTTEEE_LOWL_LOWE
@@ -403,14 +225,12 @@ class ClipyPlanckMarginalized(Likelihood):
 
     batch_size: int = 256
     normalization: str = "normalized"
-    diagnostics: Any = None
     integrator: Any = {
         "method": "bounded_laplace_is",
         "options": {
             "n_residual_draws": 2_048,
             "max_candidate_multiplier": 2_000.0,
             "seed": 42,
-            "residual_seed": 42,
             "use_common_randoms": True,
             "maxiter": 2_000,
             "maxcor": 10,
@@ -423,19 +243,19 @@ class ClipyPlanckMarginalized(Likelihood):
 
     def initialize(self) -> None:
         settings = _preset(self.preset)
-        components = _merge_mapping(
+        components = merge_nested_mapping(
             settings["components"], self.components, "components"
         )
         if set(components) != {"highl", "lowT", "lowE"}:
             raise ValueError(
                 "components must contain exactly highl, lowT, and lowE"
             )
-        fast_settings = _merge_mapping(
+        fast_settings = merge_nested_mapping(
             settings["fast_parameters"],
             self.fast_parameters,
             "fast_parameters",
         )
-        fixed = _merge_mapping(
+        fixed = merge_nested_mapping(
             settings["fixed_parameters"],
             self.fixed_parameters,
             "fixed_parameters",
@@ -446,7 +266,7 @@ class ClipyPlanckMarginalized(Likelihood):
             else deepcopy(self.joint_priors)
         )
 
-        parsed = _read_fast_parameters(fast_settings)
+        parsed = parse_fast_parameters(fast_settings, require_prior=True)
         self.fast_names = parsed["names"]
         self.fast_labels = tuple(
             _FAST_LABELS.get(name, name) for name in self.fast_names
@@ -461,9 +281,7 @@ class ClipyPlanckMarginalized(Likelihood):
         self._normal_scales = jnp.asarray(parsed["normal_scales"], dtype=float)
         self._joint_priors = _read_joint_priors(joint_priors, self.fast_names)
 
-        mode = str(self.normalization).strip().lower()
-        if mode not in {"normalized", "raw"}:
-            raise ValueError("normalization must be 'normalized' or 'raw'")
+        mode = resolve_normalization_mode(self.normalization)
         independent_gaussian_log_normalization = float(
             np.sum(np.log(np.sqrt(2.0 * np.pi) * parsed["normal_scales"]))
         )
@@ -478,9 +296,11 @@ class ClipyPlanckMarginalized(Likelihood):
             + independent_gaussian_log_normalization
             + joint_gaussian_log_normalization
         )
-        self.normalization_offset = (
+        automatic_offset = (
             -total_log_normalization if mode == "normalized" else 0.0
         )
+        self._prior_log_normalization = -total_log_normalization
+        total_offset = automatic_offset + float(self.logz_offset)
         self.normalization_info = {
             "mode": mode,
             "uniform_prior_parameters": parsed["uniform_names"],
@@ -503,32 +323,20 @@ class ClipyPlanckMarginalized(Likelihood):
                 joint_gaussian_log_normalization
             ),
             "total_log_normalization": total_log_normalization,
-            "normalization_offset": self.normalization_offset,
+            "explicit_logz_offset": float(self.logz_offset),
+            "normalization_offset": total_offset,
         }
 
         self.batch_size = int(self.batch_size)
         if self.batch_size < 1:
             raise ValueError("batch_size must be positive")
-        self._integrator = build_integrator(self.integrator)
-        self._diagnostic_recorder = build_diagnostic_recorder(self.diagnostics)
-        self._last_result: MarginalResult | None = None
-        self._next_integration_state: IntegratorState | None = None
         self._load_components(components)
         self._validate_nuisance_partition()
         self._build_fast_functions()
-
-        self.log.info(
-            "Marginalising %d Planck nuisance parameters with %s; "
-            "normalization offset %.8g",
-            len(self.fast_names),
-            self._integrator.method,
-            self.normalization_offset,
+        self._initialize_marginalization(
+            normalization_offset=total_offset,
+            description="Planck",
         )
-        if self._diagnostic_recorder is not None:
-            self.log.info(
-                "Recording integrator diagnostics in %s",
-                self._diagnostic_recorder.path,
-            )
 
     def _load_components(self, components: Mapping[str, str]) -> None:
         install_path = (
@@ -679,16 +487,13 @@ class ClipyPlanckMarginalized(Likelihood):
                 fast
             )
 
-        self._data_components = jax.jit(data_components)
-        self._raw_fast_logprior = jax.jit(raw_fast_logprior)
-        self._log_density = jax.jit(log_density)
-        self._value_and_gradient = jax.jit(
-            jax.value_and_grad(log_density, argnums=1)
-        )
-        self._gradient = jax.jit(jax.grad(log_density, argnums=1))
-        self._hessian = jax.jit(jax.hessian(log_density, argnums=1))
-        self._batch_log_density = jax.jit(
-            jax.vmap(log_density, in_axes=(None, 0))
+        self._data_components = self._jit(data_components)
+        self._raw_fast_logprior = self._jit(raw_fast_logprior)
+        self._conditional = JaxFastConditional(
+            log_density,
+            fast_reference=self.fast_reference,
+            batch_size=self.batch_size,
+            persistent_jit=bool(self.persistent_jit),
         )
 
     def _theory_cls(self):
@@ -707,30 +512,13 @@ class ClipyPlanckMarginalized(Likelihood):
                 rows.append(jnp.zeros(self._data_lmax + 1, dtype=float))
         return jnp.stack(rows)
 
-    def _evaluate_batch(self, theory, points):
-        points = jnp.asarray(points, dtype=float)
-        values = []
-        for start in range(0, len(points), self.batch_size):
-            chunk = points[start : start + self.batch_size]  # noqa: E203
-            n_chunk = len(chunk)
-            if n_chunk < self.batch_size:
-                padding = jnp.broadcast_to(
-                    self.fast_reference,
-                    (self.batch_size - n_chunk, len(self.fast_names)),
-                )
-                chunk = jnp.concatenate((chunk, padding))
-            values.append(self._batch_log_density(theory, chunk)[:n_chunk])
-        return (
-            jnp.concatenate(values) if values else jnp.empty((0,), dtype=float)
-        )
-
     def fast_logprior(self, fast, *, normalized: bool | None = None) -> float:
         """Return the private nuisance log-prior at a physical fast point."""
 
         if normalized is None:
             normalized = self.normalization_info["mode"] == "normalized"
         value = float(self._raw_fast_logprior(jnp.asarray(fast, dtype=float)))
-        return value + (self.normalization_offset if normalized else 0.0)
+        return value + (self._prior_log_normalization if normalized else 0.0)
 
     def component_loglikes(self, fast, *, theory=None) -> dict[str, float]:
         """Return data-only log likelihoods for the three Planck components."""
@@ -743,109 +531,19 @@ class ClipyPlanckMarginalized(Likelihood):
             for name, value in zip(self.clipy_likelihoods, values)
         }
 
-    def _make_fast_problem(self) -> FastProblem:
-        theory = self._theory_cls()
-        return FastProblem(
+    def make_fast_problem(self) -> FastProblem:
+        """Freeze theory spectra into the Planck nuisance conditional."""
+
+        return self._conditional.bind(
+            self._theory_cls(),
             names=self.fast_names,
-            log_density=lambda fast: self._log_density(theory, fast),
             bounds=self.fast_bounds,
             reference=self.fast_reference,
-            batch_log_density=lambda points: self._evaluate_batch(
-                theory, points
-            ),
-            value_and_gradient=lambda fast: self._value_and_gradient(
-                theory, fast
-            ),
-            gradient=lambda fast: self._gradient(theory, fast),
-            hessian=lambda fast: self._hessian(theory, fast),
             metadata={
                 "derivative_source": "JAX clipy fast conditional",
                 "normalization": self.normalization_info,
             },
         )
-
-    @property
-    def last_result(self) -> MarginalResult | None:
-        """The latest integration result, including diagnostics and samples."""
-
-        return self._last_result
-
-    def set_next_integration_state(  # noqa: E501
-        self, state: IntegratorState | None
-    ) -> None:
-        """Set one integration state for the next evaluation only.
-
-        Ordinary Cobaya and BOBE evaluations leave this unset. Post-processing
-        can supply independent random keys while recovering nuisance draws at
-        a sequence of saved slow points.
-        """
-
-        if state is not None and not isinstance(state, IntegratorState):
-            raise TypeError("state must be an IntegratorState or None")
-        self._next_integration_state = state
-
-    def logp(self, _derived=None, **params_values):
-        """Return the deterministic slow-only marginal log likelihood."""
-
-        del _derived, params_values
-        state = self._next_integration_state
-        self._next_integration_state = None
-        start = time.perf_counter()
-        problem: FastProblem | None = None
-        integration_start: float | None = None
-        try:
-            problem = self._make_fast_problem()
-            integration_start = time.perf_counter()
-            result = self._integrator.integrate(problem, state=state)
-            finished = time.perf_counter()
-            diagnostics = dict(result.diagnostics)
-            diagnostics.update(
-                {
-                    "fast_problem_setup_seconds": integration_start - start,
-                    "fast_integration_seconds": finished - integration_start,
-                    "slow_point_evaluation_seconds": finished - start,
-                }
-            )
-            logz = float(result.logz + self.normalization_offset)
-            result = replace(result, logz=logz, diagnostics=diagnostics)
-            if math.isnan(logz) or logz == math.inf:
-                raise IntegrationFailure(
-                    "Planck nuisance marginalisation returned an invalid log "
-                    "value",
-                    reason="invalid_marginal_loglike",
-                    diagnostics=dict(result.diagnostics),
-                )
-        except Exception as error:
-            failed = time.perf_counter()
-            record_diagnostic(
-                self._diagnostic_recorder,
-                provider=self.provider,
-                problem=problem,
-                result=None,
-                elapsed_seconds=failed - start,
-                error=error,
-                evaluation_diagnostics={
-                    "fast_problem_setup_seconds": (
-                        (integration_start or failed) - start
-                    ),
-                    "fast_integration_seconds": (
-                        failed - integration_start
-                        if integration_start is not None
-                        else 0.0
-                    ),
-                    "slow_point_evaluation_seconds": failed - start,
-                },
-            )
-            raise
-        self._last_result = result
-        record_diagnostic(
-            self._diagnostic_recorder,
-            provider=self.provider,
-            problem=problem,
-            result=result,
-            elapsed_seconds=finished - start,
-        )
-        return logz
 
 
 __all__ = [

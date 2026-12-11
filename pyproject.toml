@@ -13,7 +13,7 @@ authors = [
   {name = "BOBE contributors"}
 ]
 dependencies = [
-  "jax>=0.4",
+  "jax>=0.4,<=0.9.2",
   "numpy>=1.23",
   "scipy>=1.10",
   "tqdm>=4.65",
@@ -32,6 +32,14 @@ spt = [
   "spt-candl-data>=2.0",
   "classy>=3.2",
 ]
+vegas = ["vegas>=6.0"]
+nautilus = ["nautilus-sampler>=1.0"]
+nessai = ["nessai>=0.15"]
+samplers = [
+  "vegas>=6.0",
+  "nautilus-sampler>=1.0",
+  "nessai>=0.15",
+]
 dev = [
   "build",
   "pytest",
@@ -44,6 +52,9 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = [
+  "integration: end-to-end tests requiring real cosmology codes and likelihood data",
+]
 
 [tool.black]
 line_length = 80

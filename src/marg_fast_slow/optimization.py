@@ -12,7 +12,6 @@ from scipy.optimize import minimize
 
 from .types import FastProblem, IntegrationFailure
 from .utils import (
-    cholesky_with_jitter,
     covariance_diagnostics,
     regularise_hessian_precision,
     symmetrise,
@@ -139,7 +138,7 @@ def find_map(
         fused = jax.value_and_grad(problem.log_density)
 
     def objective_and_gradient(u):
-        x = jnp.asarray(to_physical(u), dtype=jnp.float64)
+        x = jnp.asarray(to_physical(u), dtype=float)
         value, gradient = fused(x)
         value = float(value)
         # A non-finite value or gradient can occur along the path. For example,
@@ -194,19 +193,31 @@ def find_map(
     return mode, float(problem.evaluate(mode)), result
 
 
+def _mode_gradient(problem: FastProblem, mode: np.ndarray) -> np.ndarray:
+    try:
+        return np.asarray(problem.gradient_at(mode), dtype=float)
+    except Exception:
+        return finite_difference_gradient(problem.evaluate, mode)
+
+
 def kkt_diagnostics(
     problem: FastProblem,
     mode,
     scale,
+    *,
+    gradient=None,
 ) -> dict[str, Any]:
     """Return stationarity diagnostics, including KKT fields when bounded."""
 
-    mode = np.asarray(mode, dtype=np.float64)
-    scale = np.asarray(scale, dtype=np.float64)
-    try:
-        gradient = np.asarray(problem.gradient_at(mode), dtype=np.float64)
-    except Exception:
-        gradient = np.full(problem.dim, np.nan, dtype=np.float64)
+    mode = np.asarray(mode, dtype=float)
+    scale = np.asarray(scale, dtype=float)
+    if gradient is None:
+        try:
+            gradient = np.asarray(problem.gradient_at(mode), dtype=float)
+        except Exception:
+            gradient = np.full(problem.dim, np.nan, dtype=float)
+    else:
+        gradient = np.asarray(gradient, dtype=float)
 
     scaled_gradient = scale * gradient
     finite = np.all(np.isfinite(scaled_gradient))
@@ -225,7 +236,7 @@ def kkt_diagnostics(
     if problem.bounds is None:
         return diagnostics
 
-    bounds = np.asarray(problem.bounds, dtype=np.float64)
+    bounds = np.asarray(problem.bounds, dtype=float)
     width = bounds[:, 1] - bounds[:, 0]
     tolerance = 1e-6 * width
     lower_distance = (mode - bounds[:, 0]) / scale
@@ -317,15 +328,18 @@ def fit_laplace(
         coordinate_scale=coordinate_scale,
         curvature_floor=curvature_floor,
     )
+    scale = np.asarray(
+        getattr(opt, "coordinate_scale", np.ones(problem.dim)),
+        dtype=float,
+    )
+    gradient = _mode_gradient(problem, mode)
+    mode_kkt: dict[str, Any] | None = None
     warm_restarted = False
     if initial is not None and np.isfinite(warm_restart_pgtol):
-        scale_used = np.asarray(
-            getattr(opt, "coordinate_scale", np.ones(problem.dim))
-        )
-        mode_diagnostics = kkt_diagnostics(problem, mode, scale_used)
-        stationarity = mode_diagnostics.get(
+        mode_kkt = kkt_diagnostics(problem, mode, scale, gradient=gradient)
+        stationarity = mode_kkt.get(
             "max_kkt_violation",
-            mode_diagnostics["scaled_gradient_norm"],
+            mode_kkt["scaled_gradient_norm"],
         )
         if stationarity > warm_restart_pgtol:
             cold_mode, cold_logp, cold_opt = find_map(
@@ -342,15 +356,17 @@ def fit_laplace(
             warm_restarted = True
             if cold_logp > logp:
                 mode, logp, opt = cold_mode, cold_logp, cold_opt
+                scale = np.asarray(
+                    getattr(opt, "coordinate_scale", np.ones(problem.dim)),
+                    dtype=float,
+                )
+                gradient = _mode_gradient(problem, mode)
+                mode_kkt = None
     try:
         logp_hessian = problem.hessian_at(mode)
     except Exception:
         logp_hessian = finite_difference_hessian(problem.evaluate, mode)
-    neg_hessian = symmetrise(-np.asarray(logp_hessian, dtype=np.float64))
-    scale = np.asarray(
-        getattr(opt, "coordinate_scale", np.ones(problem.dim)),
-        dtype=np.float64,
-    )
+    neg_hessian = symmetrise(-np.asarray(logp_hessian, dtype=float))
     scaled_hessian = symmetrise(neg_hessian * np.outer(scale, scale))
     try:
         scaled_precision, scaled_covariance, hessian_diagnostics = (
@@ -372,17 +388,14 @@ def fit_laplace(
     precision = symmetrise(
         scaled_precision * np.outer(inverse_scale, inverse_scale)
     )
-    try:
-        gradient = np.asarray(problem.gradient_at(mode), dtype=np.float64)
-    except Exception:
-        gradient = finite_difference_gradient(problem.evaluate, mode)
     if not np.all(np.isfinite(gradient)):
         raise IntegrationFailure(
             "Could not construct a Laplace proposal because the gradient at "
             "the mode is non-finite",
             reason="invalid_mode_gradient",
         )
-    _, proposal_cholesky_jitter = cholesky_with_jitter(covariance)
+    if mode_kkt is None:
+        mode_kkt = kkt_diagnostics(problem, mode, scale, gradient=gradient)
     diagnostics = {
         "optimizer_success": bool(getattr(opt, "success", False)),
         "optimizer_message": str(getattr(opt, "message", "")),
@@ -392,11 +405,10 @@ def fit_laplace(
         "warm_restarted": warm_restarted,
         "coordinate_scale_min": float(np.min(scale)),
         "coordinate_scale_max": float(np.max(scale)),
-        "proposal_cholesky_jitter": proposal_cholesky_jitter,
     }
     if problem.bounds is not None:
         diagnostics["optimizer_maxcor"] = int(maxcor)
-    diagnostics.update(kkt_diagnostics(problem, mode, scale))
+    diagnostics.update(mode_kkt)
     diagnostics.update(hessian_diagnostics)
     diagnostics.update(covariance_diagnostics(covariance))
     return MapFit(

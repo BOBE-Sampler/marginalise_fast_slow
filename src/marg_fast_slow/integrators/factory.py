@@ -3,52 +3,81 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import importlib
+from typing import Any
 
-from .analytic import AnalyticGaussianIntegrator
 from .base import (
     FastIntegrator,
     GaussHermiteIntegrator,
     GridIntegrator,
-    UniformGridIntegrator,
 )
 from .laplace import (
     BoundedLaplaceISIntegrator,
     BoundedLaplaceIntegrator,
 )
-from .nested import NautilusIntegrator
+from .nested import NautilusIntegrator, NessaiIntegrator
 from .vegas import VegasIntegrator
 
 _INTEGRATORS: dict[str, type[FastIntegrator]] = {
-    "analytic_gaussian": AnalyticGaussianIntegrator,
     "bounded_laplace": BoundedLaplaceIntegrator,
     "bounded_laplace_is": BoundedLaplaceISIntegrator,
     "gauss_hermite": GaussHermiteIntegrator,
     "grid": GridIntegrator,
     "nautilus": NautilusIntegrator,
-    "uniform_grid": UniformGridIntegrator,
+    "nessai": NessaiIntegrator,
     "vegas": VegasIntegrator,
 }
+
+
+def _resolve_integrator_type(method: str) -> type[FastIntegrator]:
+    """Resolve a built-in method name or dotted/colon import path."""
+
+    raw = str(method).strip()
+    builtin = _INTEGRATORS.get(raw.lower())
+    if builtin is not None:
+        return builtin
+
+    if ":" in raw:
+        module_name, attr_path = raw.split(":", 1)
+    elif "." in raw:
+        module_name, attr_path = raw.rsplit(".", 1)
+    else:
+        choices = sorted(_INTEGRATORS)
+        raise ValueError(
+            f"unknown integrator {raw!r}; choose from {choices} or supply an "
+            "import path ('module:ClassName' or 'module.ClassName')"
+        )
+
+    if not module_name or not attr_path:
+        raise ValueError(f"invalid integrator import path {raw!r}")
+
+    target: Any = importlib.import_module(module_name)
+    for attr in attr_path.split("."):
+        target = getattr(target, attr)
+    if not (isinstance(target, type) and issubclass(target, FastIntegrator)):
+        raise TypeError(
+            f"integrator {raw!r} must resolve to a FastIntegrator subclass"
+        )
+    return target
 
 
 def build_integrator(specification) -> FastIntegrator:
     """Build an integrator from a YAML-compatible specification.
 
-    The accepted forms are ``"bounded_laplace_is"`` or a mapping such as::
+    Accepted forms:
 
-        method: bounded_laplace_is
-        options:
-          n_residual_draws: 2048
-          seed: 42
-
-    Passing an existing :class:`FastIntegrator` is also supported for Python
-    info dictionaries and tests.
+    - A built-in method name (e.g. ``"bounded_laplace_is"``),
+    - An import path to a :class:`FastIntegrator` subclass
+      (``"my_pkg.my_mod:MyIntegrator"`` or ``"my_pkg.my_mod.MyIntegrator"``),
+    - A mapping ``{"method": <name or import path>, "options": {...}}``, or
+    - An existing :class:`FastIntegrator` instance.
     """
 
     if isinstance(specification, FastIntegrator):
         return specification
     if isinstance(specification, str):
         method = specification
-        options = {}
+        options: dict[str, Any] = {}
     elif isinstance(specification, Mapping):
         unexpected = set(specification) - {"method", "options"}
         if unexpected:
@@ -62,26 +91,19 @@ def build_integrator(specification) -> FastIntegrator:
             raise ValueError(
                 "integrator configuration requires 'method'"
             ) from error
-        options = specification.get("options", {})
-        if options is None:
-            options = {}
-        if not isinstance(options, Mapping):
+        raw_options = specification.get("options", {})
+        if raw_options is None:
+            raw_options = {}
+        if not isinstance(raw_options, Mapping):
             raise TypeError("integrator 'options' must be a mapping")
-        options = dict(options)
+        options = dict(raw_options)
     else:
         raise TypeError(
             "integrator must be a method name, a configuration mapping, or "
             "a FastIntegrator instance"
         )
 
-    method = str(method).strip().lower()
-    try:
-        integrator_type = _INTEGRATORS[method]
-    except KeyError as error:
-        choices = sorted(_INTEGRATORS)
-        raise ValueError(
-            f"unknown integrator {method!r}; choose from {choices}"
-        ) from error
+    integrator_type = _resolve_integrator_type(method)
     return integrator_type(**options)
 
 

@@ -1,8 +1,8 @@
 """Fast/slow marginalisation tools.
 
-JAX is a core dependency for this package.  The public API is re-exported here
-for convenience; optional BOBE and Cobaya helpers live under
-``marg_fast_slow.adapters``.
+JAX is a core dependency for this package. The public API is re-exported here
+for convenience; optional Cobaya likelihoods live under
+``marg_fast_slow.cobaya_likelihoods``.
 """
 
 from jax import config as _jax_config
@@ -10,43 +10,45 @@ from jax import config as _jax_config
 # Configure precision once, before importing modules that create JAX arrays.
 _jax_config.update("jax_enable_x64", True)
 
-from .integrators.analytic import AnalyticGaussianIntegrator  # noqa: E402
+from .diagnostics import (  # noqa: E402
+    IntegratorDiagnosticRecorder,
+    build_diagnostic_recorder,
+)
 from .integrators.base import (  # noqa: E402
     FastIntegrator,
     GaussHermiteIntegrator,
     GridIntegrator,
-    UniformGridIntegrator,
 )
-from .integrators.laplace import (
+from .integrators.factory import build_integrator  # noqa: E402
+from .integrators.laplace import (  # noqa: E402
     BoundedLaplaceISIntegrator,
     BoundedLaplaceIntegrator,
-)  # noqa: E402
-from .integrators.nested import NautilusIntegrator  # noqa: E402
+)
+from .integrators.nested import (  # noqa: E402
+    NautilusIntegrator,
+    NessaiIntegrator,
+)
 from .integrators.vegas import VegasIntegrator  # noqa: E402
-from .integrators.factory import build_integrator  # noqa: E402
 from .likelihoods import (  # noqa: E402
     GaussianCovModel,
-    IntegratorDiagnosticRecorder,
+    JaxFastConditional,
+    JaxFastSlowModel,
     MarginalizedLogLikelihood,
-    gaussian_from_samples,
-    load_gaussian_from_chain,
-    load_gaussian_from_covmat,
 )
 from .resampling import (  # noqa: E402
     ResamplingResult,
     resample_joint_posterior,
     systematic_resample,
 )
-from .types import (
+from .types import (  # noqa: E402
     FastProblem,
     FastSlowModel,
     IntegrationFailure,
     IntegratorState,
     MarginalResult,
-)  # noqa: E402
+)
 
 __all__ = [
-    "AnalyticGaussianIntegrator",
     "BoundedLaplaceISIntegrator",
     "BoundedLaplaceIntegrator",
     "FastIntegrator",
@@ -58,16 +60,16 @@ __all__ = [
     "IntegrationFailure",
     "IntegratorDiagnosticRecorder",
     "IntegratorState",
+    "JaxFastConditional",
+    "JaxFastSlowModel",
     "MarginalResult",
     "MarginalizedLogLikelihood",
     "NautilusIntegrator",
+    "NessaiIntegrator",
     "ResamplingResult",
-    "UniformGridIntegrator",
     "VegasIntegrator",
-    "gaussian_from_samples",
+    "build_diagnostic_recorder",
     "build_integrator",
-    "load_gaussian_from_chain",
-    "load_gaussian_from_covmat",
     "resample_joint_posterior",
     "systematic_resample",
 ]

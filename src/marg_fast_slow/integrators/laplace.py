@@ -227,20 +227,9 @@ class _LaplaceBase(FastIntegrator):
         )
         return fit_laplace(problem, initial=initial, **self._fit_options())
 
-    def _validate_domain(self, problem: FastProblem) -> None:
-        if problem.bounds is not None and not np.all(
-            np.isfinite(np.asarray(problem.bounds, dtype=float))
-        ):
-            raise ValueError(
-                "Laplace integrators support bounds=None or a fully finite "
-                "box; one-sided and partially infinite bounds are unsupported"
-            )
-
     def _random_streams(
         self,
         state: IntegratorState | None,
-        *,
-        sampling_seed: int,
     ) -> _RandomStreams:
         root_key = (
             state.random_key
@@ -255,7 +244,7 @@ class _LaplaceBase(FastIntegrator):
         return _RandomStreams(
             probability_key=jax.random.fold_in(call_key, 0),
             proposal_probability_key=jax.random.fold_in(call_key, 1),
-            sampling_key=jax.random.fold_in(call_key, sampling_seed + 2),
+            sampling_key=jax.random.fold_in(call_key, 2),
             next_key=next_key,
             metadata=dict(state.metadata) if state is not None else {},
         )
@@ -313,11 +302,9 @@ class _LaplaceBase(FastIntegrator):
         self,
         problem: FastProblem,
         state: IntegratorState | None,
-        *,
-        sampling_seed: int = 0,
     ) -> _QuadraticCore:
-        self._validate_domain(problem)
-        streams = self._random_streams(state, sampling_seed=sampling_seed)
+        self._validate_optional_finite_bounds(problem)
+        streams = self._random_streams(state)
 
         t0 = time.perf_counter()
         fit = self._fit(problem, state)
@@ -477,7 +464,6 @@ class BoundedLaplaceISIntegrator(_LaplaceBase):
         self,
         *,
         n_residual_draws: int = 256,
-        residual_seed: int = 0,
         proposal_std_scale: float = 1.0,
         rejection_chunk_size: int = 4096,
         max_candidate_multiplier: float = 200.0,
@@ -487,9 +473,6 @@ class BoundedLaplaceISIntegrator(_LaplaceBase):
         self.n_residual_draws = int(n_residual_draws)
         if self.n_residual_draws <= 0:
             raise ValueError("n_residual_draws must be positive")
-        self.residual_seed = int(residual_seed)
-        if not 0 <= self.residual_seed <= (2**32 - 3):
-            raise ValueError("residual_seed must be in [0, 2**32 - 3]")
         self.proposal_std_scale = float(proposal_std_scale)
         if (
             not np.isfinite(self.proposal_std_scale)
@@ -574,9 +557,7 @@ class BoundedLaplaceISIntegrator(_LaplaceBase):
         problem: FastProblem,
         state: IntegratorState | None = None,
     ) -> MarginalResult:
-        core = self._quadratic_core(
-            problem, state, sampling_seed=self.residual_seed
-        )
+        core = self._quadratic_core(problem, state)
         proposal_covariance = (
             jnp.asarray(core.fit.covariance) * self.proposal_std_scale**2
         )
@@ -666,15 +647,11 @@ class BoundedLaplaceISIntegrator(_LaplaceBase):
                 "is_log_mean_weight": statistics.log_mean,
                 "residual_logz_err": statistics.log_mean_error,
                 "n_residual_draws": self.n_residual_draws,
-                "n_residual_finite_weights": statistics.n_finite,
                 "n_finite_weights": statistics.n_finite,
                 "residual_candidates": n_candidates,
-                "residual_ess": statistics.ess,
                 "ess": statistics.ess,
                 "ess_fraction": statistics.ess / self.n_residual_draws,
-                "n_true_target_evaluations": self.n_residual_draws,
                 "proposal_std_scale": self.proposal_std_scale,
-                "proposal_covariance_multiplier": (self.proposal_std_scale**2),
                 "proposal_log_box_probability": (
                     proposal_probability.log_probability
                 ),
@@ -695,7 +672,6 @@ class BoundedLaplaceISIntegrator(_LaplaceBase):
                     t_proposal_probability - t_is0
                 ),
                 "residual_seconds": t_is1 - t_proposal_probability,
-                "combined_logz_error": logz_err,
                 "uncertainty_independent_streams": True,
             }
         )

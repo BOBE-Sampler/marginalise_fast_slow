@@ -1,4 +1,4 @@
-"""Shared types used by models, integrators, and adapters."""
+"""Shared types used by models and integrators."""
 
 from __future__ import annotations
 
@@ -51,7 +51,10 @@ class FastProblem:
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "names", tuple(self.names))
+        names = tuple(self.names)
+        if not names:
+            raise ValueError("FastProblem requires at least one fast parameter")
+        object.__setattr__(self, "names", names)
         bounds = (
             ensure_bounds(self.bounds, ndim=len(self.names))
             if self.bounds is not None

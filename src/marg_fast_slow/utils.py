@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Mapping, Sequence
+from functools import wraps
+from typing import Any, Callable, Mapping, Sequence
 
 import jax
 import jax.numpy as jnp
@@ -185,13 +186,6 @@ def regularise_hessian_precision(
     return regularised_precision, covariance, diagnostics
 
 
-def slogdet_positive(matrix) -> float:
-    sign, logdet = np.linalg.slogdet(symmetrise(matrix))
-    if sign <= 0:
-        raise np.linalg.LinAlgError("matrix is not positive definite")
-    return float(logdet)
-
-
 def covariance_diagnostics(covariance) -> dict[str, float]:
     covariance = symmetrise(covariance)
     eig = np.linalg.eigvalsh(covariance)
@@ -206,41 +200,31 @@ def covariance_diagnostics(covariance) -> dict[str, float]:
     }
 
 
-def gaussian_logpdf(points, mean, covariance):
-    points = jnp.atleast_2d(jnp.asarray(points, dtype=jnp.float64))
-    mean = jnp.asarray(mean, dtype=jnp.float64)
-    covariance = jnp.asarray(covariance, dtype=jnp.float64)
-    diff = points - mean
-    precision = jnp.linalg.inv(covariance)
-    quad = jnp.einsum("ni,ij,nj->n", diff, precision, diff)
-    sign, logdet = jnp.linalg.slogdet(covariance)
-    if bool(sign <= 0):
-        raise ValueError("covariance must be positive definite")
-    return -0.5 * (len(mean) * jnp.log(2.0 * jnp.pi) + logdet + quad)
-
-
 @dataclass(slots=True)
 class GaussianProposal:
     mean: object
-    covariance: object
+    covariance: object | None = None
     precision_cholesky: object | None = None
-    _cholesky: object = field(init=False, repr=False)
+    _cholesky: object | None = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self.mean = jnp.asarray(self.mean, dtype=jnp.float64)
-        self.covariance = jnp.asarray(self.covariance, dtype=jnp.float64)
+        self.mean = jnp.asarray(self.mean, dtype=float)
         if self.mean.ndim != 1:
             raise ValueError("proposal mean must be one-dimensional")
-        if self.covariance.shape != (len(self.mean), len(self.mean)):
-            raise ValueError("proposal covariance has an incompatible shape")
-        covariance = symmetrise(np.asarray(self.covariance, dtype=float))
-        if not np.all(np.isfinite(covariance)):
-            raise ValueError("proposal covariance contains non-finite values")
+        dim = len(self.mean)
+        if not bool(jnp.all(jnp.isfinite(self.mean))):
+            raise ValueError("proposal mean contains non-finite values")
+        if self.covariance is None and self.precision_cholesky is None:
+            raise ValueError(
+                "at least one of covariance or precision_cholesky must be "
+                "given"
+            )
+
         if self.precision_cholesky is not None:
             precision_cholesky = np.asarray(
                 self.precision_cholesky, dtype=float
             )
-            if precision_cholesky.shape != covariance.shape:
+            if precision_cholesky.shape != (dim, dim):
                 raise ValueError(
                     "proposal precision Cholesky has an incompatible shape"
                 )
@@ -251,25 +235,39 @@ class GaussianProposal:
                     "proposal precision Cholesky must be finite with a "
                     "positive diagonal"
                 )
-            precision = precision_cholesky @ precision_cholesky.T
-            covariance = symmetrise(np.linalg.inv(precision))
-            self.covariance = jnp.asarray(covariance, dtype=jnp.float64)
-            self.precision_cholesky = jnp.asarray(
-                precision_cholesky, dtype=jnp.float64
-            )
-            self._cholesky = jnp.empty((0, 0), dtype=jnp.float64)
+            if self.covariance is not None:
+                covariance = symmetrise(
+                    np.asarray(self.covariance, dtype=float)
+                )
+                if covariance.shape != (dim, dim):
+                    raise ValueError(
+                        "proposal covariance has an incompatible shape"
+                    )
+                if not np.all(np.isfinite(covariance)):
+                    raise ValueError(
+                        "proposal covariance contains non-finite values"
+                    )
+                self.covariance = jnp.asarray(covariance)
+            self.precision_cholesky = jnp.asarray(precision_cholesky)
+            self._cholesky = None
             return
+
+        covariance = symmetrise(np.asarray(self.covariance, dtype=float))
+        if covariance.shape != (dim, dim):
+            raise ValueError("proposal covariance has an incompatible shape")
+        if not np.all(np.isfinite(covariance)):
+            raise ValueError("proposal covariance contains non-finite values")
         try:
             cholesky = np.linalg.cholesky(covariance)
         except np.linalg.LinAlgError as error:
             raise ValueError(
                 "proposal covariance must be positive definite"
             ) from error
-        self.covariance = jnp.asarray(covariance, dtype=jnp.float64)
-        self._cholesky = jnp.asarray(cholesky, dtype=jnp.float64)
+        self.covariance = jnp.asarray(covariance)
+        self._cholesky = jnp.asarray(cholesky)
 
     def standard_to_physical(self, standard_normals):
-        standard_normals = jnp.asarray(standard_normals, dtype=jnp.float64)
+        standard_normals = jnp.asarray(standard_normals, dtype=float)
         if self.precision_cholesky is not None:
             solved = jax.scipy.linalg.solve_triangular(
                 self.precision_cholesky,
@@ -288,7 +286,7 @@ class GaussianProposal:
         return self.standard_to_physical(standard_normals), standard_normals
 
     def log_prob(self, points):
-        points = jnp.atleast_2d(jnp.asarray(points, dtype=jnp.float64))
+        points = jnp.atleast_2d(jnp.asarray(points, dtype=float))
         difference = points - self.mean
         if self.precision_cholesky is not None:
             whitened = difference @ self.precision_cholesky
@@ -339,5 +337,44 @@ def log_weight_summary(log_weights) -> dict[str, float]:
     }
 
 
-def in_box_fraction(samples, bounds) -> float:
-    return float(jnp.mean(in_bounds(samples, bounds)))
+def persistent_jit(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Lazily AOT-compile ``fn`` so executables survive ``jax.clear_caches()``.
+
+    Unlike plain ``jax.jit``, executables returned by
+    ``jax.jit(fn).lower(*args, **kwargs).compile()`` are retained directly by
+    the wrapper rather than in JAX's global compilation caches. Each distinct
+    input pytree / shape / dtype signature is compiled once on first call and
+    reused across global cache clears.
+    """
+
+    jitted = jax.jit(fn)
+    compiled_by_signature: dict[Any, Any] = {}
+
+    def _leaf_signature(value: Any):
+        if isinstance(value, jax.core.Tracer):
+            return None
+        if hasattr(value, "shape") and hasattr(value, "dtype"):
+            shape = value.shape
+            dtype = jax.dtypes.canonicalize_dtype(value.dtype)
+            return (shape, dtype)
+        array = np.asarray(value)
+        return (array.shape, jax.dtypes.canonicalize_dtype(array.dtype))
+
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        leaves, treedef = jax.tree_util.tree_flatten((args, kwargs))
+        leaf_sigs = []
+        for leaf in leaves:
+            sig = _leaf_signature(leaf)
+            if sig is None:
+                return jitted(*args, **kwargs)
+            leaf_sigs.append(sig)
+        key = (treedef, tuple(leaf_sigs), bool(jax.config.jax_enable_x64))
+        compiled = compiled_by_signature.get(key)
+        if compiled is None:
+            compiled = jitted.lower(*args, **kwargs).compile()
+            compiled_by_signature[key] = compiled
+        return compiled(*args, **kwargs)
+
+    wrapped.clear_cache = compiled_by_signature.clear  # type: ignore[attr-defined]
+    return wrapped

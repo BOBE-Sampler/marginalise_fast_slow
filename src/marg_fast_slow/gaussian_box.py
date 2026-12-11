@@ -31,9 +31,8 @@ from typing import Any
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jax.scipy.linalg import solve_triangular
 
-from .utils import ensure_bounds, in_bounds
+from .utils import GaussianProposal, ensure_bounds, in_bounds
 
 
 @dataclass(slots=True)
@@ -47,51 +46,6 @@ class GaussianBoxProbability:
     n_inside: int
     success: bool = True
     diagnostics: dict[str, Any] = field(default_factory=dict)
-
-
-def _validate_finite(name: str, array: np.ndarray) -> None:
-    if not np.all(np.isfinite(array)):
-        raise ValueError(f"{name} contains non-finite values")
-
-
-def _make_transform(
-    mean: jnp.ndarray,
-    covariance: jnp.ndarray | None,
-    precision_cholesky: jnp.ndarray | None,
-):
-    """Return ``(transform, kind)`` mapping standard normals to samples."""
-
-    if (covariance is None) == (precision_cholesky is None):
-        raise ValueError(
-            "exactly one of covariance or precision_cholesky must be given"
-        )
-
-    if covariance is not None:
-        chol = jnp.linalg.cholesky(covariance)
-        if not bool(jnp.all(jnp.isfinite(chol))):
-            raise ValueError(
-                "covariance is not positive definite (Cholesky failed)"
-            )
-
-        def transform(standard: jnp.ndarray) -> jnp.ndarray:
-            return mean + standard @ chol.T
-
-        return transform, "covariance"
-
-    chol = jnp.asarray(precision_cholesky, dtype=jnp.float64)
-    if not bool(jnp.all(jnp.isfinite(chol))):
-        raise ValueError("precision_cholesky contains non-finite values")
-    if bool(jnp.any(jnp.diag(chol) <= 0.0)):
-        raise ValueError(
-            "precision_cholesky must have a positive diagonal (lower factor)"
-        )
-
-    def transform(standard: jnp.ndarray) -> jnp.ndarray:
-        # Solve L^T W = z^T so that W = L^{-T} z^T has covariance H^{-1}.
-        solved = solve_triangular(chol, standard.T, lower=True, trans=1)
-        return mean + solved.T
-
-    return transform, "precision_cholesky"
 
 
 def _log_probability_error(probability: float, n_draws: int) -> float:
@@ -159,19 +113,20 @@ def estimate_gaussian_box_probability(
     if n_replicates <= 0:
         raise ValueError("n_replicates must be positive")
 
-    mean = jnp.asarray(mean, dtype=jnp.float64)
-    if mean.ndim != 1:
-        raise ValueError("mean must be one-dimensional")
-    dim = int(mean.shape[0])
-    _validate_finite("mean", np.asarray(mean))
-
+    if (covariance is None) == (precision_cholesky is None):
+        raise ValueError(
+            "exactly one of covariance or precision_cholesky must be given"
+        )
+    proposal = GaussianProposal(
+        mean=mean,
+        covariance=covariance,
+        precision_cholesky=precision_cholesky,
+    )
+    dim = int(proposal.mean.shape[0])
     bounds = ensure_bounds(bounds, ndim=dim)
-    _validate_finite("bounds", np.asarray(bounds))
-
-    if covariance is not None:
-        covariance = jnp.asarray(covariance, dtype=jnp.float64)
-        _validate_finite("covariance", np.asarray(covariance))
-    transform, kind = _make_transform(mean, covariance, precision_cholesky)
+    if not bool(jnp.all(jnp.isfinite(bounds))):
+        raise ValueError("bounds contains non-finite values")
+    kind = "covariance" if covariance is not None else "precision_cholesky"
 
     if max_draws is None:
         max_draws = max(8 * n_draws, 1 << 20)
@@ -179,7 +134,7 @@ def estimate_gaussian_box_probability(
 
     fixed_panel = standard_normals is not None
     if fixed_panel:
-        standard_normals = jnp.asarray(standard_normals, dtype=jnp.float64)
+        standard_normals = jnp.asarray(standard_normals, dtype=float)
         if standard_normals.shape != (n_draws, dim):
             raise ValueError(
                 "standard_normals must have shape (n_draws, dim); got "
@@ -195,7 +150,7 @@ def estimate_gaussian_box_probability(
         total = standard.shape[0]
         for start in range(0, total, batch_size):
             chunk = standard[start : start + batch_size]
-            samples = transform(chunk)
+            samples = proposal.standard_to_physical(chunk)
             inside = np.asarray(in_bounds(samples, bounds), dtype=bool)
             n_inside += int(np.sum(inside))
         return n_inside

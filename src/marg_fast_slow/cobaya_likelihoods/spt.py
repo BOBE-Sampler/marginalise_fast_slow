@@ -4,34 +4,22 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from dataclasses import replace
 import importlib
 import math
-import time
 from typing import Any
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-try:
-    from cobaya.likelihood import Likelihood
-except ImportError as error:  # pragma: no cover - exercised without the extra
-    raise ImportError(
-        "CandlSPTMarginalized requires Cobaya. Install this package with "
-        "`pip install .[cobaya,spt]`."
-    ) from error
-
-from marg_fast_slow.integrators.factory import build_integrator
-from marg_fast_slow.cobaya_likelihoods._diagnostics import (
-    build_diagnostic_recorder,
-    record_diagnostic,
+from marg_fast_slow.cobaya_likelihoods.base import (
+    JaxFastConditional,
+    MarginalizedCobayaLikelihood,
+    merge_nested_mapping,
+    parse_fast_parameters,
+    resolve_normalization_mode,
 )
-from marg_fast_slow.types import (
-    FastProblem,
-    IntegrationFailure,
-    MarginalResult,
-)
+from marg_fast_slow.types import FastProblem
 
 # name, reference, lower bound, upper bound. The order is the order exposed by
 # spt_candl_data.SPT3G_D1_TnE_multifreq and is deliberately kept explicit.
@@ -104,92 +92,24 @@ def _preset_as_mapping(name: str | None) -> dict[str, dict[str, float]]:
     }
 
 
-def _merge_fast_parameter_settings(
-    preset: str | None,
-    overrides: Mapping[str, Any] | None,
-) -> dict[str, dict[str, Any]]:
-    settings = _preset_as_mapping(preset)
-    if overrides is None:
-        return settings
-    if not isinstance(overrides, Mapping):
-        raise TypeError("fast_parameters must be a mapping")
-    for name, override in overrides.items():
-        if not isinstance(override, Mapping):
-            raise TypeError(f"fast parameter {name!r} must be a mapping")
-        current = deepcopy(settings.get(str(name), {}))
-        for key, value in override.items():
-            if key == "prior" and isinstance(value, Mapping):
-                prior = dict(current.get("prior") or {})
-                if "min" in current:
-                    prior.setdefault("min", current["min"])
-                if "max" in current:
-                    prior.setdefault("max", current["max"])
-                prior.update(value)
-                current["prior"] = prior
-            else:
-                current[key] = value
-        settings[str(name)] = current
-    return settings
-
-
-def _read_fast_parameter(
-    name: str,
-    setting: Mapping[str, Any],
-) -> tuple[float, float, float]:
-    reference = setting.get("reference", setting.get("ref"))
-    if "bounds" in setting:
-        bounds = setting["bounds"]
-        if not isinstance(bounds, Sequence) or len(bounds) != 2:
-            raise ValueError(
-                f"fast parameter {name!r} bounds must have length two"
-            )
-        lower, upper = bounds
-    elif isinstance(setting.get("prior"), Mapping):
-        prior = setting["prior"]
-        lower = prior.get("min", setting.get("min"))
-        upper = prior.get("max", setting.get("max"))
-    else:
-        lower, upper = setting.get("min"), setting.get("max")
-    if reference is None or lower is None or upper is None:
-        raise ValueError(
-            f"fast parameter {name!r} requires a reference/ref and finite "
-            "min/max bounds"
-        )
-    reference, lower, upper = map(float, (reference, lower, upper))
-    if not np.all(np.isfinite([reference, lower, upper])) or lower >= upper:
-        raise ValueError(f"fast parameter {name!r} has invalid values")
-    if not lower <= reference <= upper:
-        raise ValueError(
-            f"fast parameter {name!r} reference is outside its bounds"
-        )
-    return reference, lower, upper
-
-
 def _resolve_fast_parameters(
     expected_names: Sequence[str],
     *,
     preset: str | None,
     overrides: Mapping[str, Any] | None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    settings = _merge_fast_parameter_settings(preset, overrides)
-    expected_names = tuple(map(str, expected_names))
-    mismatch = set(settings) ^ set(expected_names)
-    if mismatch:
-        missing = sorted(set(expected_names) - set(settings))
-        extra = sorted(set(settings) - set(expected_names))
-        raise ValueError(
-            "fast parameter configuration does not match candl; "
-            f"missing={missing}, extra={extra}"
-        )
-    values = [
-        _read_fast_parameter(name, settings[name]) for name in expected_names
-    ]
-    reference = np.asarray([value[0] for value in values], dtype=float)
-    bounds = np.asarray(
-        [[value[1], value[2]] for value in values],
-        dtype=float,
+    settings = merge_nested_mapping(
+        _preset_as_mapping(preset),
+        overrides,
+        "fast_parameters",
     )
-    return reference, bounds
+    parsed = parse_fast_parameters(
+        settings,
+        expected_names=expected_names,
+        require_prior=False,
+        source_label="candl",
+    )
+    return parsed["reference"], parsed["bounds"]
 
 
 def _resolve_data_set(data_set_file):
@@ -277,13 +197,12 @@ def _normalization_offset(
     uniform_log_volume = float(
         np.sum(np.log(bounds[uniform_indices, 1] - bounds[uniform_indices, 0]))
     )
-    mode = str(mode).strip().lower()
-    if mode == "normalized":
-        offset = -gaussian_log_normalization - uniform_log_volume
-    elif mode == "raw":
-        offset = 0.0
-    else:
-        raise ValueError("normalization must be 'normalized' or 'raw'")
+    mode = resolve_normalization_mode(mode)
+    offset = (
+        -gaussian_log_normalization - uniform_log_volume
+        if mode == "normalized"
+        else 0.0
+    )
     return float(offset), {
         "mode": mode,
         "gaussian_prior_blocks": tuple(prior_blocks),
@@ -293,7 +212,7 @@ def _normalization_offset(
     }
 
 
-class CandlSPTMarginalized(Likelihood):
+class CandlSPTMarginalized(MarginalizedCobayaLikelihood):
     """Marginalise a candl SPT likelihood over its nuisance parameters.
 
     The fast parameters are private configuration, not Cobaya parameters. The
@@ -313,19 +232,16 @@ class CandlSPTMarginalized(Likelihood):
     # in the outer Cobaya params/prior block instead.
     external_prior_parameters: Sequence[str] = ("tau",)
 
-    fast_parameter_preset: str | None = "spt3g_d1_tne"
+    preset: str | None = "spt3g_d1_tne"
     fast_parameters: Mapping[str, Any] | None = None
-    batch_size: int = 512
+    batch_size: int = 256
     normalization: str = "normalized"
-    logz_offset: float = 0.0
-    diagnostics: Any = None
     integrator: Any = {
         "method": "bounded_laplace_is",
         "options": {
             "n_residual_draws": 2_048,
             "max_candidate_multiplier": 2_000.0,
             "seed": 42,
-            "residual_seed": 42,
             "use_common_randoms": True,
             "maxiter": 2_000,
             "maxcor": 43,
@@ -367,7 +283,7 @@ class CandlSPTMarginalized(Likelihood):
         )
         reference, bounds = _resolve_fast_parameters(
             self.fast_names,
-            preset=self.fast_parameter_preset,
+            preset=self.preset,
             overrides=self.fast_parameters,
         )
         self.fast_reference = jnp.asarray(reference, dtype=float)
@@ -382,30 +298,18 @@ class CandlSPTMarginalized(Likelihood):
             self.fast_bounds,
             self.normalization,
         )
-        self.normalization_offset = automatic_offset + float(self.logz_offset)
+        total_offset = automatic_offset + float(self.logz_offset)
         self.normalization_info = normalization_info | {
             "removed_internal_priors": removed,
             "explicit_logz_offset": float(self.logz_offset),
-            "total_logz_offset": self.normalization_offset,
+            "total_logz_offset": total_offset,
         }
-        self._integrator = build_integrator(self.integrator)
-        self._diagnostic_recorder = build_diagnostic_recorder(self.diagnostics)
-        self._last_result: MarginalResult | None = None
         self._requirements = self._build_requirements()
         self._build_fast_functions()
-
-        self.log.info(
-            "Marginalising %d candl nuisance parameters with %s; "
-            "normalization offset %.8g",
-            len(self.fast_names),
-            self._integrator.method,
-            self.normalization_offset,
+        self._initialize_marginalization(
+            normalization_offset=total_offset,
+            description="candl",
         )
-        if self._diagnostic_recorder is not None:
-            self.log.info(
-                "Recording integrator diagnostics in %s",
-                self._diagnostic_recorder.path,
-            )
 
     def _build_requirements(self) -> dict[str, dict[str, int]]:
         try:
@@ -438,14 +342,11 @@ class CandlSPTMarginalized(Likelihood):
             parameters["Dl"] = theory
             return likelihood.log_like(parameters)
 
-        self._log_density = jax.jit(log_density)
-        self._value_and_gradient = jax.jit(
-            jax.value_and_grad(log_density, argnums=1)
-        )
-        self._gradient = jax.jit(jax.grad(log_density, argnums=1))
-        self._hessian = jax.jit(jax.hessian(log_density, argnums=1))
-        self._batch_log_density = jax.jit(
-            jax.vmap(log_density, in_axes=(None, 0))
+        self._conditional = JaxFastConditional(
+            log_density,
+            fast_reference=self.fast_reference,
+            batch_size=self.batch_size,
+            persistent_jit=bool(self.persistent_jit),
         )
 
     @staticmethod
@@ -483,111 +384,19 @@ class CandlSPTMarginalized(Likelihood):
             result[output_name] = jnp.asarray(values[start:stop])
         return result
 
-    def _evaluate_batch(self, theory, points):
-        points = jnp.asarray(points, dtype=float)
-        values = []
-        for start in range(0, len(points), self.batch_size):
-            chunk = points[start : start + self.batch_size]  # noqa: E203
-            n_chunk = len(chunk)
-            if n_chunk < self.batch_size:
-                padding = jnp.broadcast_to(
-                    self.fast_reference,
-                    (self.batch_size - n_chunk, len(self.fast_names)),
-                )
-                chunk = jnp.concatenate((chunk, padding))
-            values.append(self._batch_log_density(theory, chunk)[:n_chunk])
-        return (
-            jnp.concatenate(values) if values else jnp.empty((0,), dtype=float)
-        )
+    def make_fast_problem(self) -> FastProblem:
+        """Freeze theory spectra into the candl SPT nuisance conditional."""
 
-    def _make_fast_problem(self) -> FastProblem:
-        theory = self._theory_dls()
-
-        return FastProblem(
+        return self._conditional.bind(
+            self._theory_dls(),
             names=self.fast_names,
-            log_density=lambda fast: self._log_density(theory, fast),
             bounds=self.fast_bounds,
             reference=self.fast_reference,
-            batch_log_density=lambda points: self._evaluate_batch(
-                theory, points
-            ),
-            value_and_gradient=lambda fast: self._value_and_gradient(
-                theory, fast
-            ),
-            gradient=lambda fast: self._gradient(theory, fast),
-            hessian=lambda fast: self._hessian(theory, fast),
             metadata={
                 "derivative_source": "JAX candl fast conditional",
                 "normalization": self.normalization_info,
             },
         )
-
-    @property
-    def last_result(self) -> MarginalResult | None:
-        """The latest result, including diagnostics and fast samples."""
-
-        return self._last_result
-
-    def logp(self, _derived=None, **params_values):
-        """Return the deterministic, slow-only marginal log likelihood."""
-
-        del _derived, params_values
-        start = time.perf_counter()
-        problem: FastProblem | None = None
-        integration_start: float | None = None
-        try:
-            problem = self._make_fast_problem()
-            integration_start = time.perf_counter()
-            result = self._integrator.integrate(problem, state=None)
-            finished = time.perf_counter()
-            diagnostics = dict(result.diagnostics)
-            diagnostics.update(
-                {
-                    "fast_problem_setup_seconds": integration_start - start,
-                    "fast_integration_seconds": finished - integration_start,
-                    "slow_point_evaluation_seconds": finished - start,
-                }
-            )
-            logz = float(result.logz + self.normalization_offset)
-            result = replace(result, logz=logz, diagnostics=diagnostics)
-            if math.isnan(logz) or logz == math.inf:
-                raise IntegrationFailure(
-                    "SPT nuisance marginalisation returned an invalid log "
-                    "value",
-                    reason="invalid_marginal_loglike",
-                    diagnostics=dict(result.diagnostics),
-                )
-        except Exception as error:
-            failed = time.perf_counter()
-            record_diagnostic(
-                self._diagnostic_recorder,
-                provider=self.provider,
-                problem=problem,
-                result=None,
-                elapsed_seconds=failed - start,
-                error=error,
-                evaluation_diagnostics={
-                    "fast_problem_setup_seconds": (
-                        (integration_start or failed) - start
-                    ),
-                    "fast_integration_seconds": (
-                        failed - integration_start
-                        if integration_start is not None
-                        else 0.0
-                    ),
-                    "slow_point_evaluation_seconds": failed - start,
-                },
-            )
-            raise
-        self._last_result = result
-        record_diagnostic(
-            self._diagnostic_recorder,
-            provider=self.provider,
-            problem=problem,
-            result=result,
-            elapsed_seconds=finished - start,
-        )
-        return logz
 
 
 __all__ = [
