@@ -4,12 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .analytic import AnalyticGaussianIntegrator
 from .base import (
     FastIntegrator,
     GaussHermiteIntegrator,
     GridIntegrator,
-    UniformGridIntegrator,
 )
 from .laplace import (
     BoundedLaplaceISIntegrator,
@@ -19,13 +17,11 @@ from .nested import NautilusIntegrator
 from .vegas import VegasIntegrator
 
 _INTEGRATORS: dict[str, type[FastIntegrator]] = {
-    "analytic_gaussian": AnalyticGaussianIntegrator,
     "bounded_laplace": BoundedLaplaceIntegrator,
     "bounded_laplace_is": BoundedLaplaceISIntegrator,
     "gauss_hermite": GaussHermiteIntegrator,
     "grid": GridIntegrator,
     "nautilus": NautilusIntegrator,
-    "uniform_grid": UniformGridIntegrator,
     "vegas": VegasIntegrator,
 }
 

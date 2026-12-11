@@ -58,8 +58,6 @@ class VegasIntegrator(FastIntegrator):
     ) -> MarginalResult:
         if problem.bounds is None:
             raise ValueError("VegasIntegrator requires finite bounds")
-        if problem.dim == 0:
-            return MarginalResult(problem.evaluate([]), self.method, state=state)
         try:
             import vegas
         except ImportError as error:

@@ -46,8 +46,6 @@ class NautilusIntegrator(FastIntegrator):
     ) -> MarginalResult:
         if problem.bounds is None:
             raise ValueError("NautilusIntegrator requires finite bounds")
-        if problem.dim == 0:
-            return MarginalResult(problem.evaluate([]), self.method, state=state)
         try:
             from nautilus import Sampler
         except ImportError as error:

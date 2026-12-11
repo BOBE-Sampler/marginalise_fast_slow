@@ -14,12 +14,10 @@ from .diagnostics import (  # noqa: E402
     IntegratorDiagnosticRecorder,
     build_diagnostic_recorder,
 )
-from .integrators.analytic import AnalyticGaussianIntegrator  # noqa: E402
 from .integrators.base import (  # noqa: E402
     FastIntegrator,
     GaussHermiteIntegrator,
     GridIntegrator,
-    UniformGridIntegrator,
 )
 from .integrators.factory import build_integrator  # noqa: E402
 from .integrators.laplace import (  # noqa: E402
@@ -48,7 +46,6 @@ from .types import (  # noqa: E402
 )
 
 __all__ = [
-    "AnalyticGaussianIntegrator",
     "BoundedLaplaceISIntegrator",
     "BoundedLaplaceIntegrator",
     "FastIntegrator",
@@ -66,7 +63,6 @@ __all__ = [
     "MarginalizedLogLikelihood",
     "NautilusIntegrator",
     "ResamplingResult",
-    "UniformGridIntegrator",
     "VegasIntegrator",
     "build_diagnostic_recorder",
     "build_integrator",
