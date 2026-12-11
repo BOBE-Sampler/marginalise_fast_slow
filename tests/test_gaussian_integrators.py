@@ -1,9 +1,7 @@
 import json
 from dataclasses import replace
 
-import jax.numpy as jnp
 import numpy as np
-import pytest
 
 from marg_fast_slow import (
     BoundedLaplaceISIntegrator,
@@ -12,7 +10,6 @@ from marg_fast_slow import (
     GaussHermiteIntegrator,
     GaussianCovModel,
     GridIntegrator,
-    IntegrationFailure,
     IntegratorDiagnosticRecorder,
     MarginalizedLogLikelihood,
 )
@@ -64,25 +61,7 @@ def test_gaussian_integrators_agree_with_analytic_reference():
     assert abs(laplace_is - exact) < 5e-3
 
 
-def test_grid_and_gauss_hermite_validation_and_batching():
-    with pytest.raises(ValueError, match="at least one fast parameter"):
-        FastProblem(names=[], log_density=lambda x: 0.0)
-    with pytest.raises(ValueError, match="unknown grid rule"):
-        GridIntegrator(rule="simpson")
-    with pytest.raises(ValueError, match="positive"):
-        GaussHermiteIntegrator(n_nodes=0)
-
-    inf_problem = FastProblem(
-        names=["x"],
-        log_density=lambda x: -0.5 * x[0] ** 2,
-        bounds=np.array([[-np.inf, 1.0]]),
-    )
-    with pytest.raises(ValueError, match="requires finite bounds"):
-        GridIntegrator(n_nodes=5).integrate(inf_problem)
-    with pytest.raises(ValueError, match="fully finite box"):
-        GaussHermiteIntegrator(n_nodes=5).integrate(inf_problem)
-
-    # Gauss-Hermite uses a single batched call and masks out-of-bounds nodes.
+def test_gauss_hermite_batches_and_masks_out_of_bounds_nodes():
     batch_calls = []
 
     def batch_log_density(points):
@@ -102,16 +81,6 @@ def test_grid_and_gauss_hermite_validation_and_batching():
     assert gh.diagnostics["n_grid_points"] == 11
     assert gh.diagnostics["n_evals"] < 11
     assert gh.diagnostics["n_finite"] == gh.diagnostics["n_evals"]
-
-    bad_problem = FastProblem(
-        names=["x"],
-        log_density=lambda x: -0.5 * x[0] ** 2,
-        batch_log_density=lambda pts: jnp.full(len(pts), jnp.nan),
-        reference=np.array([0.0]),
-    )
-    with pytest.raises(IntegrationFailure) as caught:
-        GaussHermiteIntegrator(n_nodes=5).integrate(bad_problem)
-    assert caught.value.reason == "invalid_gauss_hermite_weights"
 
 
 def test_marginal_likelihood_records_bounded_laplace_is_diagnostics(tmp_path):

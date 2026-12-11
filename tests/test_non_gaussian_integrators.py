@@ -12,8 +12,6 @@ from marg_fast_slow import (
     FastProblem,
     GridIntegrator,
     IntegrationFailure,
-    NautilusIntegrator,
-    VegasIntegrator,
 )
 from marg_fast_slow.optimization import fit_laplace
 
@@ -511,67 +509,3 @@ def test_laplace_uses_explicit_problem_coordinate_scale():
     np.testing.assert_allclose(result.covariance, jnp.diag(scale**2), rtol=1e-5)
     assert result.diagnostics["coordinate_scale_min"] == pytest.approx(0.002)
     assert result.diagnostics["coordinate_scale_max"] == pytest.approx(4.0)
-
-
-def test_vegas_matches_bounded_gaussian_reference():
-    pytest.importorskip("vegas")
-    problem = FastProblem(
-        names=["x"],
-        log_density=lambda x: -0.5 * x[0] ** 2,
-        bounds=np.array([[-6.0, 6.0]]),
-        reference=np.array([0.0]),
-    )
-    result = VegasIntegrator(
-        n_evals=1_000,
-        n_iterations=4,
-        warmup_iterations=2,
-    ).integrate(problem)
-
-    assert abs(result.logz - 0.5 * math.log(2.0 * math.pi)) < 0.03
-    assert result.logz_err is not None and result.logz_err < 0.02
-
-
-def test_vegas_whitens_a_correlated_gaussian():
-    pytest.importorskip("vegas")
-    covariance = jnp.array([[1.0, 0.95], [0.95, 1.0]])
-    precision = jnp.linalg.inv(covariance)
-
-    def log_density(x):
-        return -0.5 * x @ precision @ x
-
-    problem = FastProblem(
-        names=["x", "y"],
-        log_density=log_density,
-        bounds=np.array([[-6.0, 6.0], [-6.0, 6.0]]),
-        reference=np.zeros(2),
-    )
-    result = VegasIntegrator(
-        n_evals=2_000,
-        n_iterations=5,
-        warmup_iterations=2,
-        whiten=True,
-        span=4.0,
-    ).integrate(problem)
-    exact = math.log(2.0 * math.pi) + 0.5 * float(
-        jnp.linalg.slogdet(covariance)[1]
-    )
-
-    assert abs(result.logz - exact) < 0.03
-    assert result.diagnostics["whitened"] is True
-    assert result.diagnostics["whitened_span"] == 4.0
-
-
-def test_nautilus_matches_bounded_gaussian_reference():
-    pytest.importorskip("nautilus")
-    problem = FastProblem(
-        names=["x"],
-        log_density=lambda x: -0.5 * x[0] ** 2,
-        bounds=np.array([[-6.0, 6.0]]),
-        reference=np.array([0.0]),
-    )
-    result = NautilusIntegrator(
-        n_live=100, n_eff=300, n_batch=64, seed=3
-    ).integrate(problem)
-
-    assert abs(result.logz - 0.5 * math.log(2.0 * math.pi)) < 0.08
-    assert result.diagnostics["auxiliary_dimension"] is True

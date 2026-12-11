@@ -13,7 +13,7 @@ from .laplace import (
     BoundedLaplaceISIntegrator,
     BoundedLaplaceIntegrator,
 )
-from .nested import NautilusIntegrator
+from .nested import NautilusIntegrator, NessaiIntegrator
 from .vegas import VegasIntegrator
 
 _INTEGRATORS: dict[str, type[FastIntegrator]] = {
@@ -22,6 +22,7 @@ _INTEGRATORS: dict[str, type[FastIntegrator]] = {
     "gauss_hermite": GaussHermiteIntegrator,
     "grid": GridIntegrator,
     "nautilus": NautilusIntegrator,
+    "nessai": NessaiIntegrator,
     "vegas": VegasIntegrator,
 }
 

@@ -24,7 +24,10 @@ from .integrators.laplace import (  # noqa: E402
     BoundedLaplaceISIntegrator,
     BoundedLaplaceIntegrator,
 )
-from .integrators.nested import NautilusIntegrator  # noqa: E402
+from .integrators.nested import (  # noqa: E402
+    NautilusIntegrator,
+    NessaiIntegrator,
+)
 from .integrators.vegas import VegasIntegrator  # noqa: E402
 from .likelihoods import (  # noqa: E402
     GaussianCovModel,
@@ -62,6 +65,7 @@ __all__ = [
     "MarginalResult",
     "MarginalizedLogLikelihood",
     "NautilusIntegrator",
+    "NessaiIntegrator",
     "ResamplingResult",
     "VegasIntegrator",
     "build_diagnostic_recorder",

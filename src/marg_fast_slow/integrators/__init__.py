@@ -10,7 +10,7 @@ from .laplace import (
     BoundedLaplaceISIntegrator,
     BoundedLaplaceIntegrator,
 )
-from .nested import NautilusIntegrator
+from .nested import NautilusIntegrator, NessaiIntegrator
 from .vegas import VegasIntegrator
 from ..types import IntegrationFailure
 
@@ -22,6 +22,7 @@ __all__ = [
     "GridIntegrator",
     "IntegrationFailure",
     "NautilusIntegrator",
+    "NessaiIntegrator",
     "VegasIntegrator",
     "build_integrator",
 ]

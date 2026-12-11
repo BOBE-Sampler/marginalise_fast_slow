@@ -1,7 +1,36 @@
 import pytest
 
 from marg_fast_slow import FastIntegrator, build_integrator
-from marg_fast_slow.integrators import GridIntegrator
+from marg_fast_slow.integrators import (
+    BoundedLaplaceISIntegrator,
+    BoundedLaplaceIntegrator,
+    GaussHermiteIntegrator,
+    GridIntegrator,
+    NautilusIntegrator,
+    NessaiIntegrator,
+    VegasIntegrator,
+)
+
+
+@pytest.mark.parametrize(
+    ("method", "expected_type"),
+    [
+        ("bounded_laplace", BoundedLaplaceIntegrator),
+        ("bounded_laplace_is", BoundedLaplaceISIntegrator),
+        ("gauss_hermite", GaussHermiteIntegrator),
+        ("grid", GridIntegrator),
+        ("nautilus", NautilusIntegrator),
+        ("nessai", NessaiIntegrator),
+        ("vegas", VegasIntegrator),
+    ],
+)
+def test_build_integrator_constructs_every_registered_method(
+    method,
+    expected_type,
+):
+    integrator = build_integrator(method)
+    assert isinstance(integrator, expected_type)
+    assert isinstance(integrator, FastIntegrator)
 
 
 def test_build_integrator_from_yaml_mapping():
@@ -16,7 +45,6 @@ def test_build_integrator_from_yaml_mapping():
 def test_build_integrator_accepts_an_instance():
     integrator = GridIntegrator(n_nodes=5)
     assert build_integrator(integrator) is integrator
-    assert isinstance(integrator, FastIntegrator)
 
 
 @pytest.mark.parametrize(

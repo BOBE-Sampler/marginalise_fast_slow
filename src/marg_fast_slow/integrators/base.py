@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
 import math
 
+import jax
 import jax.numpy as jnp
 from jax.scipy.special import logsumexp
 from numpy.polynomial.hermite_e import hermegauss
@@ -90,6 +91,22 @@ class FastIntegrator(ABC):
                 reason=empty_reason,
             )
         return n_finite
+
+    @staticmethod
+    def _resolve_seed(
+        seed: int,
+        state: IntegratorState | None,
+    ) -> tuple[int, object | None]:
+        """Return ``(int_seed, next_random_key)`` from config and state."""
+
+        next_key = state.random_key if state is not None else None
+        if next_key is None:
+            return int(seed), None
+        next_key, seed_key = jax.random.split(next_key)
+        resolved = int(
+            jax.random.randint(seed_key, (), minval=0, maxval=2**31 - 1)
+        )
+        return resolved, next_key
 
 
 class GridIntegrator(FastIntegrator):
