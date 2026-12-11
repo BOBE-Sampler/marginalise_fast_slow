@@ -464,9 +464,7 @@ class GaussianCovModel:
     def freeze(self, slow_params) -> FastProblem:
         slow_params = jnp.asarray(slow_params, dtype=float)
         ds = slow_params - self.mu_s
-        gaussian_mean, gaussian_cov, gaussian_log_peak = self.conditional_fast(
-            slow_params
-        )
+        gaussian_mean = self.mu_f - self.P_ff_inv @ self.P_fs @ ds
         joint_lognorm = float(self.joint_lognorm)
 
         def log_density(fast_params):
@@ -483,15 +481,7 @@ class GaussianCovModel:
             log_density=log_density,
             bounds=self.fast_bounds,
             reference=gaussian_mean,
-            metadata={
-                "slow_params": slow_params,
-                "gaussian_mean": gaussian_mean,
-                "gaussian_covariance": gaussian_cov,
-                "gaussian_log_peak": gaussian_log_peak,
-                "analytic_logz": lambda: self.analytic_marginal_logl(
-                    slow_params
-                ),
-            },
+            metadata={"slow_params": slow_params},
         )
 
 

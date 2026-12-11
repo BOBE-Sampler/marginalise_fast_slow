@@ -438,11 +438,6 @@ def test_laplace_is_rejects_nonpositive_proposal_scale():
         BoundedLaplaceISIntegrator(proposal_std_scale=0.0)
 
 
-def test_laplace_is_rejects_a_sampling_seed_that_overlaps_other_streams():
-    with pytest.raises(ValueError, match="residual_seed"):
-        BoundedLaplaceISIntegrator(residual_seed=-1)
-
-
 def test_laplace_is_improves_skewed_one_dimensional_integral():
     def scalar_log_density(y):
         return -0.5 * y**2 + 0.22 * y**3 - 0.045 * y**4

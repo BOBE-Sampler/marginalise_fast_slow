@@ -9,9 +9,7 @@ from marg_fast_slow.utils import (
     cholesky_with_jitter,
     effective_sample_size,
     ensure_bounds,
-    gaussian_logpdf,
     in_bounds,
-    in_box_fraction,
     normalised_log_weights,
     persistent_jit,
     regularise_hessian_precision,
@@ -80,12 +78,24 @@ def test_gaussian_proposal_and_weight_diagnostics():
     proposal = GaussianProposal(jnp.array([1.0]), covariance)
     samples, standard_normals = proposal.sample(jax.random.PRNGKey(4), 16)
     assert samples.shape == standard_normals.shape == (16, 1)
-    np.testing.assert_allclose(gaussian_logpdf([[1.0]], [1.0], covariance), [-0.5 * np.log(4.0 * np.pi)])
+    np.testing.assert_allclose(
+        proposal.log_prob([[1.0]]), [-0.5 * np.log(4.0 * np.pi)]
+    )
+
+    prec_proposal = GaussianProposal(
+        jnp.array([1.0]),
+        precision_cholesky=jnp.array([[1.0 / np.sqrt(2.0)]]),
+    )
+    assert prec_proposal.covariance is None
+    np.testing.assert_allclose(
+        prec_proposal.log_prob(samples), proposal.log_prob(samples)
+    )
 
     log_weights = jnp.array([0.0, -jnp.log(3.0)])
-    np.testing.assert_allclose(jnp.sum(jnp.exp(normalised_log_weights(log_weights))), 1.0)
+    np.testing.assert_allclose(
+        jnp.sum(jnp.exp(normalised_log_weights(log_weights))), 1.0
+    )
     np.testing.assert_allclose(effective_sample_size(log_weights), 1.6)
-    assert in_box_fraction(samples, np.array([[-10.0, 10.0]])) == 1.0
 
 
 def test_persistent_jit_survives_jax_clear_caches():

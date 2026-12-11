@@ -84,7 +84,6 @@ def _build_model_and_integrator(yaml_path: Path, n_fast: int, seed: int):
         {
             "n_residual_draws": n_fast,
             "seed": seed,
-            "residual_seed": seed,
             "use_common_randoms": False,
         }
     )

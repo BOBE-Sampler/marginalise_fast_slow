@@ -242,7 +242,6 @@ class CandlSPTMarginalized(MarginalizedCobayaLikelihood):
             "n_residual_draws": 2_048,
             "max_candidate_multiplier": 2_000.0,
             "seed": 42,
-            "residual_seed": 42,
             "use_common_randoms": True,
             "maxiter": 2_000,
             "maxcor": 43,

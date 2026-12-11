@@ -111,7 +111,7 @@ def test_marginal_likelihood_records_bounded_laplace_is_diagnostics(tmp_path):
     assert records[0]["fast_integration_seconds"] >= 0.0
     assert result.diagnostics["model_freeze_seconds"] >= 0.0
     assert result.diagnostics["fast_integration_seconds"] >= 0.0
-    assert "residual_ess" in records[0]
+    assert "ess" in records[0]
     assert "fast_mode_f0" in records[0]
     assert "fast_mode_f1" in records[0]
     assert "log_weights" not in records[0]
