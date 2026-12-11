@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import warnings
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
+import warnings
 
 import jax
 import jax.numpy as jnp
@@ -12,7 +13,12 @@ import numpy as np
 from tqdm.auto import tqdm
 
 from marg_fast_slow.integrators.base import FastIntegrator
-from marg_fast_slow.types import FastSlowModel, IntegrationFailure, IntegratorState
+from marg_fast_slow.integrators.factory import build_integrator
+from marg_fast_slow.types import (
+    FastSlowModel,
+    IntegrationFailure,
+    IntegratorState,
+)
 from marg_fast_slow.utils import effective_sample_size, normalised_log_weights
 
 
@@ -29,6 +35,18 @@ class ResamplingResult:
     @property
     def joint_samples(self):
         return jnp.concatenate((self.slow_samples, self.fast_samples), axis=1)
+
+    def resample_unweighted(self, n_samples: int, *, seed: int = 0):
+        """Return ``n_samples`` unweighted joint draws via systematic resampling."""
+
+        weights = jnp.ravel(jnp.asarray(self.weights, dtype=float))
+        log_weights = jnp.where(weights > 0.0, jnp.log(weights), -jnp.inf)
+        indices = systematic_resample(
+            log_weights,
+            n_samples,
+            jax.random.PRNGKey(seed),
+        )
+        return self.joint_samples[indices]
 
 
 def systematic_resample(log_weights, n_samples: int, key):
@@ -52,7 +70,7 @@ def resample_joint_posterior(
     model: FastSlowModel,
     slow_samples,
     slow_weights,
-    conditional_integrator: FastIntegrator,
+    conditional_integrator: FastIntegrator | str | Mapping[str, Any] | None = None,
     *,
     n_slow: int,
     seed: int = 0,
@@ -97,6 +115,17 @@ def resample_joint_posterior(
     if low_ess_action not in {"warn", "raise", "ignore"}:
         raise ValueError("low_ess_action must be 'warn', 'raise', or 'ignore'")
 
+    if conditional_integrator is None:
+        default_integrator = getattr(model, "integrator", None)
+        if default_integrator is None:
+            raise ValueError(
+                "conditional_integrator is required when model does not "
+                "expose a default integrator"
+            )
+        integrator = build_integrator(default_integrator)
+    else:
+        integrator = build_integrator(conditional_integrator)
+
     key = jax.random.PRNGKey(seed)
     key, slow_key = jax.random.split(key)
     slow_log_weights = jnp.where(slow_weights > 0.0, jnp.log(slow_weights), -jnp.inf)
@@ -126,17 +155,16 @@ def resample_joint_posterior(
     ):
         key, integrator_key = jax.random.split(key)
         slow = slow_samples[source_row]
-        problem = model.freeze(slow)
         try:
-            result = conditional_integrator.integrate(
+            problem = model.freeze(slow)
+            result = integrator.integrate(
                 problem,
                 state=IntegratorState(random_key=integrator_key),
             )
         except IntegrationFailure as error:
-            # The conditional integration failed at this slow point (for example
-            # the truncated-Gaussian sampler exhausted its candidate budget on a
-            # near-boundary MAP). Assign zero weight and skip it rather than
-            # aborting the whole recovery.
+            # Either freezing the slow point (e.g. theory evaluation) or
+            # conditional integration failed. Assign zero weight and skip it
+            # rather than aborting the whole recovery.
             failed_source_rows.append(int(source_row))
             failed_reasons.append(f"IntegrationFailure: {error}")
             continue
@@ -202,7 +230,7 @@ def resample_joint_posterior(
     if not recovered_weights:
         raise RuntimeError(
             f"all {len(source_rows)} conditional integrations failed for "
-            f"{conditional_integrator.method}; no usable samples were produced. "
+            f"{integrator.method}; no usable samples were produced. "
             "First failure: "
             f"{failed_reasons[0] if failed_reasons else 'unknown'} "
             "(check the integrator returns conditional samples and log_weights)"
@@ -221,7 +249,7 @@ def resample_joint_posterior(
     low_ess_mask = np.asarray(low_ess, dtype=bool)
     weights = jnp.concatenate(recovered_weights)
     diagnostics = {
-        "method": conditional_integrator.method,
+        "method": integrator.method,
         "n_slow_draws": int(n_slow),
         "n_unique_slow": int(len(source_rows)),
         "n_succeeded_slow": int(len(succeeded_rows)),

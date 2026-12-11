@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
 from marg_fast_slow.integrators.base import FastIntegrator
+from marg_fast_slow.integrators.factory import build_integrator
 from marg_fast_slow.types import (
     FastProblem,
     FastSlowModel,
@@ -21,7 +24,12 @@ from marg_fast_slow.types import (
     IntegratorState,
     MarginalResult,
 )
-from marg_fast_slow.utils import bounds_from_mapping, ensure_bounds
+from marg_fast_slow.utils import (
+    bounds_from_mapping,
+    bounds_midpoint,
+    ensure_bounds,
+    persistent_jit as _persistent_jit,
+)
 
 
 def _json_compatible(value: Any) -> Any:
@@ -138,6 +146,122 @@ class IntegratorDiagnosticRecorder:
             with self.path.open("a", encoding="utf-8") as stream:
                 stream.write(line + "\n")
             self._n_records += 1
+
+
+def build_diagnostic_recorder(
+    settings: Any,
+) -> IntegratorDiagnosticRecorder | None:
+    """Build an optional JSONL recorder from a path, mapping, or instance."""
+
+    if settings is None or settings is False:
+        return None
+    if isinstance(settings, IntegratorDiagnosticRecorder):
+        return settings
+    if isinstance(settings, (str, Path)):
+        options: dict[str, Any] = {"path": settings}
+    elif isinstance(settings, Mapping):
+        options = dict(settings)
+    else:
+        raise TypeError(
+            "diagnostics must be false, a path, a mapping with a path, or an "
+            "IntegratorDiagnosticRecorder"
+        )
+
+    enabled = options.pop("enabled", True)
+    if not isinstance(enabled, bool):
+        raise TypeError("diagnostics.enabled must be a boolean")
+    if not enabled:
+        return None
+
+    path = options.pop("path", None)
+    overwrite = options.pop("overwrite", True)
+    if options:
+        raise ValueError(
+            "unknown diagnostics options: " + ", ".join(sorted(options))
+        )
+    if path is None or not str(path).strip():
+        raise ValueError(
+            "diagnostics.path is required when diagnostics are enabled"
+        )
+    if not isinstance(overwrite, bool):
+        raise TypeError("diagnostics.overwrite must be a boolean")
+    return IntegratorDiagnosticRecorder(path=path, overwrite=overwrite)
+
+
+def evaluate_marginal(
+    make_problem: Callable[[], FastProblem],
+    integrator: FastIntegrator,
+    *,
+    state: IntegratorState | None = None,
+    logz_offset: float = 0.0,
+    recorder: IntegratorDiagnosticRecorder | None = None,
+    slow_point: Callable[[], tuple[Sequence[str], Any]] | None = None,
+    setup_time_key: str = "fast_problem_setup_seconds",
+    error_prefix: str = "Fast-parameter marginalisation",
+) -> MarginalResult:
+    """Run one timed, validated marginal-likelihood evaluation.
+
+    Shared by :class:`MarginalizedLogLikelihood` and
+    :class:`~marg_fast_slow.cobaya_likelihoods.MarginalizedCobayaLikelihood`.
+    """
+
+    start = time.perf_counter()
+    problem: FastProblem | None = None
+    integration_start: float | None = None
+    try:
+        problem = make_problem()
+        integration_start = time.perf_counter()
+        result = integrator.integrate(problem, state=state)
+        finished = time.perf_counter()
+        diagnostics = dict(result.diagnostics)
+        diagnostics.update(
+            {
+                setup_time_key: integration_start - start,
+                "fast_integration_seconds": finished - integration_start,
+                "slow_point_evaluation_seconds": finished - start,
+            }
+        )
+        logz = float(result.logz + logz_offset)
+        # The offset leaves conditional samples and weights unchanged.
+        result = replace(result, logz=logz, diagnostics=diagnostics)
+        if math.isnan(logz) or logz == math.inf:
+            raise IntegrationFailure(
+                f"{error_prefix} returned an invalid log value",
+                reason="invalid_marginal_loglike",
+                diagnostics=dict(result.diagnostics),
+            )
+    except Exception as error:
+        if recorder is not None and slow_point is not None:
+            failed = time.perf_counter()
+            slow_names, slow_params = slow_point()
+            recorder.record(
+                slow_names=slow_names,
+                slow_params=slow_params,
+                problem=problem,
+                result=None,
+                elapsed_seconds=failed - start,
+                error=error,
+                evaluation_diagnostics={
+                    setup_time_key: (integration_start or failed) - start,
+                    "fast_integration_seconds": (
+                        failed - integration_start
+                        if integration_start is not None
+                        else 0.0
+                    ),
+                    "slow_point_evaluation_seconds": failed - start,
+                },
+            )
+        raise
+    if recorder is not None and slow_point is not None:
+        slow_names, slow_params = slow_point()
+        recorder.record(
+            slow_names=slow_names,
+            slow_params=slow_params,
+            problem=problem,
+            result=result,
+            elapsed_seconds=finished - start,
+        )
+    return result
 
 
 @dataclass
@@ -339,74 +463,272 @@ class GaussianCovModel:
         )
 
 
+def _resolve_bounds(names: Sequence[str], bounds: Any):
+    if bounds is None:
+        return None
+    if isinstance(bounds, Mapping):
+        return bounds_from_mapping(names, bounds)
+    return ensure_bounds(bounds, ndim=len(names))
+
+
+def _resolve_labels(
+    names: Sequence[str],
+    labels: Sequence[str] | Mapping[str, str] | None,
+) -> tuple[str, ...]:
+    if labels is None:
+        return tuple(names)
+    if isinstance(labels, Mapping):
+        return tuple(str(labels.get(name, name)) for name in names)
+    resolved = tuple(map(str, labels))
+    if len(resolved) != len(names):
+        raise ValueError("labels length must match parameter names")
+    return resolved
+
+
+class JaxFastConditional:
+    """Compiled JAX conditional with padded fixed-size batching.
+
+    Compiles ``log_density(context, fast)`` once along with its fast-space
+    value-and-gradient, gradient, Hessian, and batched ``vmap`` evaluator.
+    When ``persistent_jit=True`` (default), compiled executables survive
+    ``jax.clear_caches()``.
+    """
+
+    def __init__(
+        self,
+        log_density: Callable[[Any, Any], Any],
+        *,
+        fast_reference: Any,
+        batch_size: int = 256,
+        persistent_jit: bool = True,
+    ) -> None:
+        self.batch_size = int(batch_size)
+        if self.batch_size < 1:
+            raise ValueError("batch_size must be positive")
+        self.fast_reference = jnp.asarray(fast_reference, dtype=float)
+        if self.fast_reference.ndim != 1:
+            raise ValueError("fast_reference must be one-dimensional")
+        self.persistent_jit = bool(persistent_jit)
+
+        jit_fn = _persistent_jit if self.persistent_jit else jax.jit
+        self.log_density = jit_fn(log_density)
+        self.value_and_gradient = jit_fn(
+            jax.value_and_grad(log_density, argnums=1)
+        )
+        self.gradient = jit_fn(jax.grad(log_density, argnums=1))
+        self.hessian = jit_fn(jax.hessian(log_density, argnums=1))
+        self.batch_log_density = jit_fn(
+            jax.vmap(log_density, in_axes=(None, 0))
+        )
+
+    def evaluate_batch(self, context: Any, points: Any):
+        points = jnp.asarray(points, dtype=float)
+        dim = int(self.fast_reference.shape[0])
+        values = []
+        for start in range(0, len(points), self.batch_size):
+            chunk = points[start : start + self.batch_size]  # noqa: E203
+            n_chunk = len(chunk)
+            if n_chunk < self.batch_size:
+                padding = jnp.broadcast_to(
+                    self.fast_reference,
+                    (self.batch_size - n_chunk, dim),
+                )
+                chunk = jnp.concatenate((chunk, padding))
+            values.append(self.batch_log_density(context, chunk)[:n_chunk])
+        return (
+            jnp.concatenate(values) if values else jnp.empty((0,), dtype=float)
+        )
+
+    def bind(
+        self,
+        context: Any,
+        *,
+        names: Sequence[str],
+        bounds: Any | None = None,
+        reference: Any | None = None,
+        coordinate_scale: Any | None = None,
+        metadata: Mapping[str, Any] | None = None,
+    ) -> FastProblem:
+        """Freeze ``context`` into a :class:`FastProblem` with JAX grad/hess."""
+
+        return FastProblem(
+            names=names,
+            log_density=lambda fast: self.log_density(context, fast),
+            bounds=bounds,
+            reference=(
+                self.fast_reference if reference is None else reference
+            ),
+            coordinate_scale=coordinate_scale,
+            batch_log_density=lambda points: self.evaluate_batch(
+                context, points
+            ),
+            value_and_gradient=lambda fast: self.value_and_gradient(
+                context, fast
+            ),
+            gradient=lambda fast: self.gradient(context, fast),
+            hessian=lambda fast: self.hessian(context, fast),
+            metadata=dict(metadata or {}),
+        )
+
+
+class JaxFastSlowModel:
+    """Generic JAX fast/slow model implementing :class:`FastSlowModel`.
+
+    Can be instantiated directly with ``log_density`` (and optional
+    ``theory``), or subclassed by overriding :meth:`compute_theory` and/or
+    :meth:`fast_log_density`.
+
+    - Direct form: ``log_density(slow_params, fast_params) -> scalar``.
+    - Two-stage form: ``theory(slow_params) -> context`` runs once per
+      :meth:`freeze`, then ``log_density(context, fast_params) -> scalar`` is
+      differentiated and batched over ``fast_params`` via
+      :class:`JaxFastConditional`.
+    """
+
+    def __init__(
+        self,
+        log_density: Callable[[Any, Any], Any] | None = None,
+        *,
+        slow_names: Sequence[str],
+        fast_names: Sequence[str],
+        fast_bounds: Mapping[str, tuple[float, float]] | Any | None = None,
+        fast_reference: Any | None = None,
+        theory: Callable[[Any], Any] | None = None,
+        slow_bounds: Mapping[str, tuple[float, float]] | Any | None = None,
+        slow_labels: Sequence[str] | Mapping[str, str] | None = None,
+        fast_labels: Sequence[str] | Mapping[str, str] | None = None,
+        coordinate_scale: Any | None = None,
+        batch_size: int = 256,
+        persistent_jit: bool = True,
+        metadata: Mapping[str, Any] | None = None,
+    ) -> None:
+        self.slow_names = tuple(map(str, slow_names))
+        self.fast_names = tuple(map(str, fast_names))
+        self.slow_labels = _resolve_labels(self.slow_names, slow_labels)
+        self.fast_labels = _resolve_labels(self.fast_names, fast_labels)
+        self.slow_bounds = _resolve_bounds(self.slow_names, slow_bounds)
+        self.fast_bounds = _resolve_bounds(self.fast_names, fast_bounds)
+
+        if fast_reference is None:
+            reference = (
+                bounds_midpoint(self.fast_bounds)
+                if self.fast_bounds is not None
+                else jnp.zeros(len(self.fast_names), dtype=float)
+            )
+        else:
+            reference = jnp.asarray(fast_reference, dtype=float)
+        if reference.shape != (len(self.fast_names),):
+            raise ValueError("fast_reference must have shape (n_fast,)")
+        self.fast_reference = reference
+
+        self.coordinate_scale = (
+            None
+            if coordinate_scale is None
+            else jnp.asarray(coordinate_scale, dtype=float)
+        )
+        self._theory = theory
+        self._log_density_fn = log_density
+        self._metadata = dict(metadata or {})
+
+        if (
+            log_density is None
+            and type(self).fast_log_density is JaxFastSlowModel.fast_log_density
+        ):
+            raise TypeError(
+                "provide log_density=... or override fast_log_density()"
+            )
+        compiled_target = (
+            log_density if log_density is not None else self.fast_log_density
+        )
+        self._conditional = JaxFastConditional(
+            compiled_target,
+            fast_reference=self.fast_reference,
+            batch_size=batch_size,
+            persistent_jit=persistent_jit,
+        )
+
+    def compute_theory(self, slow_params: Any) -> Any:
+        """Map ``slow_params`` to the context passed to ``fast_log_density``."""
+
+        if self._theory is not None:
+            return self._theory(slow_params)
+        return jnp.asarray(slow_params, dtype=float)
+
+    def fast_log_density(self, context: Any, fast_params: Any) -> Any:
+        """Evaluate the unnormalised fast log-density for frozen ``context``."""
+
+        if self._log_density_fn is None:
+            raise NotImplementedError(
+                "provide log_density=... or override fast_log_density()"
+            )
+        return self._log_density_fn(context, fast_params)
+
+    def freeze(self, slow_params: Any) -> FastProblem:
+        """Freeze ``slow_params`` into a :class:`FastProblem`."""
+
+        slow = jnp.asarray(slow_params, dtype=float)
+        if slow.shape != (len(self.slow_names),):
+            raise ValueError("slow_params shape must match slow_names")
+        context = self.compute_theory(slow)
+        problem_metadata = dict(self._metadata)
+        problem_metadata["slow_params"] = slow
+        return self._conditional.bind(
+            context,
+            names=self.fast_names,
+            bounds=self.fast_bounds,
+            reference=self.fast_reference,
+            coordinate_scale=self.coordinate_scale,
+            metadata=problem_metadata,
+        )
+
+
 @dataclass
 class MarginalizedLogLikelihood:
     """Callable slow-only likelihood from a fast/slow model and integrator."""
 
     model: FastSlowModel
-    integrator: FastIntegrator
+    integrator: FastIntegrator | str | Mapping[str, Any] = "bounded_laplace_is"
     keep_state: bool = True
-    diagnostic_recorder: IntegratorDiagnosticRecorder | None = None
+    diagnostic_recorder: (
+        IntegratorDiagnosticRecorder
+        | str
+        | Path
+        | Mapping[str, Any]
+        | bool
+        | None
+    ) = None
     # Constant added to every returned log marginal likelihood. The integrators
     # compute the *unnormalised* fast integral int_B exp(l_s(f)) df, i.e. the
     # marginal without the flat fast-prior normalisation 1/V_fast. Set
     # logz_offset = -log V_fast to turn logz into the proper prior-normalised
-    # marginal likelihood, so BOBE's evidence matches a Cobaya/PolyChord run over
-    # the full slow+fast space (which normalises every prior). Default 0.0 keeps
-    # the legacy unnormalised convention.
+    # marginal likelihood, so BOBE's evidence matches a Cobaya/PolyChord run
+    # over the full slow+fast space (which normalises every prior). Default 0.0
+    # keeps the legacy unnormalised convention.
     logz_offset: float = 0.0
 
     def __post_init__(self) -> None:
+        self.integrator = build_integrator(self.integrator)
+        self.diagnostic_recorder = build_diagnostic_recorder(
+            self.diagnostic_recorder
+        )
         self.state: IntegratorState | None = None
         self.last_result: MarginalResult | None = None
 
     def evaluate(self, slow_params) -> MarginalResult:
-        slow_params = jnp.asarray(slow_params, dtype=float)
-        problem: FastProblem | None = None
-        start = time.perf_counter()
-        try:
-            problem = self.model.freeze(slow_params)
-            freeze_finished = time.perf_counter()
-            state = self.state if self.keep_state else None
-            result = self.integrator.integrate(problem, state=state)
-            integration_finished = time.perf_counter()
-            diagnostics = dict(result.diagnostics)
-            diagnostics.update(
-                {
-                    "model_freeze_seconds": freeze_finished - start,
-                    "fast_integration_seconds": (
-                        integration_finished - freeze_finished
-                    ),
-                }
-            )
-            # The offset leaves conditional samples and weights unchanged.
-            result = replace(
-                result,
-                logz=result.logz + self.logz_offset,
-                diagnostics=diagnostics,
-            )
-        except Exception as error:
-            if self.diagnostic_recorder is not None:
-                self.diagnostic_recorder.record(
-                    slow_names=self.model.slow_names,
-                    slow_params=slow_params,
-                    problem=problem,
-                    result=None,
-                    elapsed_seconds=time.perf_counter() - start,
-                    error=error,
-                )
-            raise
+        slow = jnp.asarray(slow_params, dtype=float)
+        state = self.state if self.keep_state else None
+        result = evaluate_marginal(
+            lambda: self.model.freeze(slow),
+            self.integrator,
+            state=state,
+            logz_offset=self.logz_offset,
+            recorder=self.diagnostic_recorder,
+            slow_point=lambda: (self.model.slow_names, slow),
+            setup_time_key="model_freeze_seconds",
+        )
         if self.keep_state:
             self.state = result.state
         self.last_result = result
-        if self.diagnostic_recorder is not None:
-            self.diagnostic_recorder.record(
-                slow_names=self.model.slow_names,
-                slow_params=slow_params,
-                problem=problem,
-                result=result,
-                elapsed_seconds=time.perf_counter() - start,
-            )
         return result
 
     def __call__(self, slow_params) -> float:

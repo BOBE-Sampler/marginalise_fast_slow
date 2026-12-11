@@ -176,3 +176,36 @@ def test_absolute_ess_floor_still_raises():
             n_slow=1,
             min_ess=20.0,
         )
+
+
+def test_joint_resampling_skips_freeze_failures_and_supports_unweighted():
+    base = _two_param_model()
+
+    class _FlakyFreezeModel:
+        slow_names = base.slow_names
+        fast_names = base.fast_names
+
+        def freeze(self, slow_params):
+            if float(slow_params[0]) == 0.0:
+                raise IntegrationFailure("theory failed", reason="theory")
+            return base.freeze(slow_params)
+
+    with pytest.warns(RuntimeWarning, match="failed conditional integration"):
+        result = resample_joint_posterior(
+            _FlakyFreezeModel(),
+            slow_samples=jnp.array([[-1.0], [0.0], [1.0]]),
+            slow_weights=jnp.array([0.3, 0.4, 0.3]),
+            conditional_integrator=_FlakyIntegrator(),
+            n_slow=60,
+            seed=4,
+            min_ess=1.0,
+            warn_ess_fraction=0.0,
+            show_progress=False,
+        )
+
+    assert result.diagnostics["n_failed_slow"] == 1
+    np.testing.assert_array_equal(
+        result.diagnostics["failed_source_indices"], [1]
+    )
+    unweighted = result.resample_unweighted(30, seed=5)
+    assert unweighted.shape == (30, 2)

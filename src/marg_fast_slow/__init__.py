@@ -27,6 +27,8 @@ from .integrators.factory import build_integrator  # noqa: E402
 from .likelihoods import (  # noqa: E402
     GaussianCovModel,
     IntegratorDiagnosticRecorder,
+    JaxFastConditional,
+    JaxFastSlowModel,
     MarginalizedLogLikelihood,
     gaussian_from_samples,
     load_gaussian_from_chain,
@@ -58,6 +60,8 @@ __all__ = [
     "IntegrationFailure",
     "IntegratorDiagnosticRecorder",
     "IntegratorState",
+    "JaxFastConditional",
+    "JaxFastSlowModel",
     "MarginalResult",
     "MarginalizedLogLikelihood",
     "NautilusIntegrator",

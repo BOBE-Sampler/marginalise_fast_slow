@@ -11,17 +11,9 @@ import numpy as np
 from numpy.polynomial.legendre import leggauss
 from scipy.special import ndtr, ndtri
 
-try:
-    from cobaya.likelihood import Likelihood
-except ImportError as error:  # pragma: no cover - optional dependency guard
-    raise ImportError(
-        "ACTPlanckJointMarginalized requires Cobaya. Install this package "
-        "with `pip install .[cobaya]`."
-    ) from error
-
+from marg_fast_slow.cobaya_likelihoods.base import MarginalizedCobayaLikelihood
 from marg_fast_slow.integrators.base import GridIntegrator
-from marg_fast_slow.integrators.factory import build_integrator
-from marg_fast_slow.types import FastProblem, MarginalResult
+from marg_fast_slow.types import FastProblem
 
 
 @dataclass(frozen=True)
@@ -192,7 +184,7 @@ class _ACTPlanckConditional:
         return float(self.evaluate_batch(np.asarray(point)[None, :])[0])
 
 
-class ACTPlanckJointMarginalized(Likelihood):
+class ACTPlanckJointMarginalized(MarginalizedCobayaLikelihood):
     """Marginalize ACT/Planck calibration with prior-weighted 2D quadrature."""
 
     act_options: Mapping[str, Any] = {
@@ -218,7 +210,9 @@ class ACTPlanckJointMarginalized(Likelihood):
     }
     calibration_mean: float = 1.0
     calibration_sigma: float = 0.003
-    integrator: Any = None
+
+    def _default_integrator_spec(self):
+        return GridIntegrator(grid=act_planck_grid)
 
     def initialize(self) -> None:
         try:
@@ -232,6 +226,7 @@ class ACTPlanckJointMarginalized(Likelihood):
             ) from error
 
         self.fast_names = ("A_act", "P_act")
+        self.fast_labels = (r"A_\mathrm{ACT}", r"p_\mathrm{ACT}")
         if set(self.fast_bounds) != set(self.fast_names):
             raise ValueError("fast_bounds must contain A_act and P_act")
         self._bounds = np.asarray(
@@ -290,12 +285,7 @@ class ACTPlanckJointMarginalized(Likelihood):
         self._last_cl_index["tt"] = max(
             self._last_cl_index["tt"], int(self.lowt_like.lmax)
         )
-        self._integrator = (
-            GridIntegrator(grid=act_planck_grid)
-            if self.integrator is None
-            else build_integrator(self.integrator)
-        )
-        self._last_result: MarginalResult | None = None
+        self._initialize_marginalization(description="ACT/Planck")
 
     def get_requirements(self):
         """Request spectra, with both calibration parameters kept private."""
@@ -346,16 +336,6 @@ class ACTPlanckJointMarginalized(Likelihood):
                 },
             },
         )
-
-    @property
-    def last_result(self) -> MarginalResult | None:
-        return self._last_result
-
-    def logp(self, _derived=None, **params_values):
-        del _derived, params_values
-        result = self._integrator.integrate(self.make_fast_problem())
-        self._last_result = result
-        return float(result.logz)
 
 
 __all__ = ["ACTPlanckJointMarginalized", "act_planck_grid"]
