@@ -47,6 +47,41 @@ def test_build_integrator_accepts_an_instance():
     assert build_integrator(integrator) is integrator
 
 
+def test_build_integrator_from_import_path(monkeypatch, tmp_path):
+    module_file = tmp_path / "custom_user_integrator.py"
+    module_file.write_text(
+        "from marg_fast_slow import FastIntegrator, MarginalResult\n"
+        "\n"
+        "class DummyIntegrator(FastIntegrator):\n"
+        "    method = 'dummy'\n"
+        "    def __init__(self, scale=1.0):\n"
+        "        self.scale = scale\n"
+        "    def integrate(self, problem, state=None):\n"
+        "        return MarginalResult(\n"
+        "            logz=float(self.scale), method='dummy'\n"
+        "        )\n"
+        "\n"
+        "class NotAnIntegrator:\n"
+        "    pass\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    colon = build_integrator(
+        {
+            "method": "custom_user_integrator:DummyIntegrator",
+            "options": {"scale": 2.5},
+        }
+    )
+    dotted = build_integrator("custom_user_integrator.DummyIntegrator")
+    assert isinstance(colon, FastIntegrator)
+    assert colon.scale == 2.5
+    assert isinstance(dotted, FastIntegrator)
+    assert dotted.scale == 1.0
+
+    with pytest.raises(TypeError, match="FastIntegrator subclass"):
+        build_integrator("custom_user_integrator:NotAnIntegrator")
+
+
 @pytest.mark.parametrize(
     "specification, match",
     [

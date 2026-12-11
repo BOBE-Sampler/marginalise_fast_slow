@@ -320,13 +320,13 @@ def resolve_integrator(
                 raise ValueError("integrator configuration requires 'method'")
             method = default_method
         else:
-            method = str(raw_method).strip().lower()
+            method = str(raw_method).strip()
 
-        if default_is_mapping and method == default_method:
+        if default_is_mapping and method.lower() == default_method:
             merged_options = deepcopy(dict(default.get("options") or {}))
             merged_options.update(options)
             return build_integrator(
-                {"method": method, "options": merged_options}
+                {"method": default_method, "options": merged_options}
             )
         return build_integrator({"method": method, "options": options})
 
