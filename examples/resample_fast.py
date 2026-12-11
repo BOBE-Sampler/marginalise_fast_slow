@@ -1,46 +1,43 @@
-"""Recover and save Planck nuisance parameters for a slow-only BOBE chain."""
+"""Recover and save fast nuisance parameters for a slow-only BOBE chain."""
 
 from __future__ import annotations
 
 import argparse
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Sequence
 
 from getdist import MCSamples, loadMCSamples
 import numpy as np
 
-from marg_fast_slow import resample_joint_posterior
+from marg_fast_slow import BoundedLaplaceISIntegrator, resample_joint_posterior
 from marg_fast_slow.cobaya_likelihoods import (
-    ClipyPlanckMarginalized,
     CobayaMarginalizedModel,
+    MarginalizedCobayaLikelihood,
 )
 from marg_fast_slow.cobaya_likelihoods.base import resolve_integrator
 
-HERE = Path(__file__).resolve().parent
-DEFAULT_RESULTS_DIR = HERE / "results"
-LIKELIHOOD_NAME = "marg_fast_slow.cobaya_likelihoods.ClipyPlanckMarginalized"
+try:
+    from . import run_bobe
+except ImportError:
+    import run_bobe
 
 
-def resolve_yaml(value: str) -> Path:
+def resolve_bobe_root(
+    value: str | Path,
+    *,
+    search_dirs: Sequence[Path] = (),
+) -> Path:
+    """Resolve a GetDist chain root against cwd or ``search_dirs``."""
+
     supplied = Path(value).expanduser()
-    candidates = (
-        (supplied,) if supplied.is_absolute() else (supplied, HERE / supplied)
-    )
-    for candidate in candidates:
-        if candidate.is_file() and candidate.suffix.lower() in {
-            ".yaml",
-            ".yml",
-        }:
-            return candidate.resolve()
-    raise argparse.ArgumentTypeError(f"Cobaya YAML file not found: {value}")
-
-
-def resolve_bobe_root(value: str | Path) -> Path:
-    supplied = Path(value).expanduser()
-    candidates = (
-        (supplied,) if supplied.is_absolute() else (supplied, HERE / supplied)
-    )
+    if supplied.is_absolute():
+        candidates: tuple[Path, ...] = (supplied,)
+    else:
+        candidates = (
+            supplied,
+            *(Path(directory) / supplied for directory in search_dirs),
+            run_bobe.EXAMPLES_DIR / supplied,
+        )
     for candidate in candidates:
         if candidate.is_file() and candidate.name.endswith(".txt"):
             return candidate.with_name(candidate.name[:-4]).resolve()
@@ -53,51 +50,95 @@ def resolve_bobe_root(value: str | Path) -> Path:
     raise FileNotFoundError(f"BOBE GetDist chain not found for root: {value}")
 
 
-def _build_model_and_integrator(yaml_path: Path, n_fast: int, seed: int):
+def _build_model_and_integrator(
+    yaml_path: Path,
+    n_fast: int,
+    seed: int,
+    *,
+    likelihood_name: str | None = None,
+):
     from cobaya.model import get_model
     from cobaya.yaml import yaml_load_file
 
     info = yaml_load_file(str(yaml_path))
     info.pop("sampler", None)
     info.pop("output", None)
-    try:
-        raw_likelihood_info = info["likelihood"][LIKELIHOOD_NAME]
-    except KeyError as error:
-        raise ValueError(
-            f"{yaml_path} does not contain {LIKELIHOOD_NAME}"
-        ) from error
-    likelihood_info = dict(raw_likelihood_info or {})
-    likelihood_info["diagnostics"] = False
-    info["likelihood"][LIKELIHOOD_NAME] = likelihood_info
 
-    yaml_integrator = likelihood_info.get("integrator")
-    base_options = (
-        dict(yaml_integrator.get("options") or {})
-        if isinstance(yaml_integrator, Mapping)
-        and str(yaml_integrator.get("method", "bounded_laplace_is"))
-        .strip()
-        .lower()
-        == "bounded_laplace_is"
-        else {}
-    )
-    base_options.update(
-        {
-            "n_residual_draws": n_fast,
-            "seed": seed,
-            "use_common_randoms": False,
-        }
-    )
-    integrator = resolve_integrator(
-        {"method": "bounded_laplace_is", "options": base_options},
-        default=ClipyPlanckMarginalized.integrator,
-    )
+    likelihood_specs = info.get("likelihood") or {}
+    for name, raw_opts in list(likelihood_specs.items()):
+        if isinstance(raw_opts, Mapping) and "diagnostics" in raw_opts:
+            updated = dict(raw_opts)
+            updated["diagnostics"] = False
+            likelihood_specs[name] = updated
+
     model = get_model(info)
-    return CobayaMarginalizedModel(model, LIKELIHOOD_NAME), integrator
+    marginalized = {
+        name: like
+        for name, like in model.likelihood.items()
+        if isinstance(like, MarginalizedCobayaLikelihood)
+    }
+    if not marginalized:
+        raise ValueError(
+            f"{yaml_path} has no MarginalizedCobayaLikelihood component"
+        )
+    if likelihood_name is not None:
+        if likelihood_name not in marginalized:
+            available = ", ".join(sorted(marginalized))
+            raise ValueError(
+                f"likelihood {likelihood_name!r} not found among marginalized "
+                f"components ({available})"
+            )
+        chosen_name = likelihood_name
+    elif len(marginalized) == 1:
+        chosen_name = next(iter(marginalized))
+    else:
+        available = ", ".join(sorted(marginalized))
+        raise ValueError(
+            f"{yaml_path} has multiple marginalized likelihoods "
+            f"({available}); select one with --likelihood"
+        )
+
+    likelihood = marginalized[chosen_name]
+    raw_likelihood_info = likelihood_specs.get(chosen_name)
+    yaml_integrator = (
+        raw_likelihood_info.get("integrator")
+        if isinstance(raw_likelihood_info, Mapping)
+        else None
+    )
+    if isinstance(likelihood._integrator, BoundedLaplaceISIntegrator):
+        base_options = (
+            dict(yaml_integrator.get("options") or {})
+            if isinstance(yaml_integrator, Mapping)
+            and str(yaml_integrator.get("method", "bounded_laplace_is"))
+            .strip()
+            .lower()
+            == "bounded_laplace_is"
+            else {}
+        )
+        base_options.update(
+            {
+                "n_residual_draws": n_fast,
+                "seed": seed,
+                "use_common_randoms": False,
+            }
+        )
+        integrator = resolve_integrator(
+            {"method": "bounded_laplace_is", "options": base_options},
+            default=type(likelihood).integrator,
+        )
+    else:
+        integrator = likelihood._integrator
+
+    return CobayaMarginalizedModel(model, chosen_name), integrator
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("yaml", type=resolve_yaml)
+    parser.add_argument(
+        "yaml",
+        type=run_bobe.resolve_yaml,
+        help="Cobaya YAML path (absolute, cwd-, or examples-relative)",
+    )
     parser.add_argument(
         "bobe_root",
         nargs="?",
@@ -118,12 +159,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="explicit input GetDist root (alternative to positional arg)",
     )
     parser.add_argument(
+        "--likelihood",
+        default=None,
+        help=(
+            "marginalized Cobaya likelihood name when the YAML defines "
+            "more than one"
+        ),
+    )
+    parser.add_argument(
         "--results-dir",
         type=Path,
-        default=DEFAULT_RESULTS_DIR,
+        default=None,
         help=(
             "base BOBE results directory used with --seed and --clf "
-            f"(default: {DEFAULT_RESULTS_DIR})"
+            "(default: <yaml-dir>/results)"
         ),
     )
     parser.add_argument(
@@ -165,29 +214,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def default_bobe_root(
-    yaml_path: Path,
-    results_dir: Path,
-    *,
-    seed: int,
-    clf: str,
-    name: str | None = None,
-) -> Path:
-    yaml_stem = yaml_path.stem
-    base_name = name or yaml_stem
-    suffix = f"_seed_{seed}_clf_{clf}"
-    run_name = (
-        base_name if base_name.endswith(suffix) else f"{base_name}{suffix}"
-    )
-    return (
-        results_dir.expanduser().resolve()
-        / yaml_stem
-        / f"seed_{seed}"
-        / f"clf_{clf}"
-        / run_name
-    )
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -203,6 +229,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not 0.0 <= args.warn_ess_fraction <= 1.0:
         raise ValueError("--warn-ess-fraction must lie in [0, 1]")
 
+    results_dir = run_bobe.default_output_base(args.yaml, args.results_dir)
     supplied_bobe_root = (
         args.bobe_root
         if args.bobe_root is not None
@@ -211,31 +238,36 @@ def main(argv: Sequence[str] | None = None) -> int:
     bobe_root = resolve_bobe_root(
         supplied_bobe_root
         if supplied_bobe_root is not None
-        else default_bobe_root(
+        else run_bobe.default_bobe_root(
             args.yaml,
-            args.results_dir,
+            results_dir,
             seed=args.seed,
             clf=args.clf,
             name=args.name,
-        )
-    )
-    output_root = (
-        args.output_root.expanduser().resolve()
-        if args.output_root is not None
-        else bobe_root.parent
-        / f"{bobe_root.name}_joint_resampled_bounded_laplace_is"
+        ),
+        search_dirs=(args.yaml.parent,),
     )
     print(f"Cobaya input: {args.yaml}")
     print(f"BOBE input: {bobe_root}")
-    print(f"Output root: {output_root}")
 
     bobe_load_root = f"{bobe_root}/" if bobe_root.is_dir() else str(bobe_root)
     bobe = loadMCSamples(
         bobe_load_root, no_cache=True, settings={"ignore_rows": 0}
     )
     fast_slow, conditional_integrator = _build_model_and_integrator(
-        args.yaml, args.n_fast, args.resample_seed
+        args.yaml,
+        args.n_fast,
+        args.resample_seed,
+        likelihood_name=args.likelihood,
     )
+    output_root = (
+        args.output_root.expanduser().resolve()
+        if args.output_root is not None
+        else bobe_root.parent
+        / f"{bobe_root.name}_joint_resampled_{conditional_integrator.method}"
+    )
+    print(f"Output root: {output_root}")
+
     bobe_names = bobe.getParamNames().list()
     missing = [
         name for name in fast_slow.slow_names if name not in bobe_names
