@@ -19,7 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CLIPY_YAML = (
     REPO_ROOT
     / "examples"
-    / "03_clipy_planck"
+    / "CMB_Planck"
     / "Clipy_Planck_LCDM_marginalized.yaml"
 )
 

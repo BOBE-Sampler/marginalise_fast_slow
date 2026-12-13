@@ -430,8 +430,8 @@ def test_presets_and_fast_parameter_validation():
 
 def test_public_example_yamls_match_likelihood_schemas():
     yaml_files = sorted(
-        (REPO_ROOT / "examples" / "03_clipy_planck").glob("*.yaml")
-    ) + sorted((REPO_ROOT / "examples" / "04_spt_candl").glob("*.yaml"))
+        (REPO_ROOT / "examples" / "CMB_Planck").glob("*.yaml")
+    ) + sorted((REPO_ROOT / "examples" / "CMB_SPA_DESI").glob("*.yaml"))
     assert yaml_files, "expected public example YAMLs"
 
     for yaml_path in yaml_files:
