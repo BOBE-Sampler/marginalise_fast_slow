@@ -19,8 +19,7 @@ try:
     )
 except ImportError as error:  # pragma: no cover - optional dependency guard
     raise ImportError(
-        "ClipyPlanckMarginalized requires Cobaya. Install this package with "
-        "`pip install .[cobaya,clipy]`."
+        "ClipyPlanckMarginalized requires Cobaya and clipy-like."
     ) from error
 
 from marg_fast_slow.cobaya_likelihoods.base import (

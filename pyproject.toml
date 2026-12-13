@@ -22,16 +22,6 @@ dependencies = [
 [project.optional-dependencies]
 bobe = ["BOBE"]
 cobaya = ["cobaya"]
-clipy = [
-  "cobaya",
-  "clipy-like>=0.15",
-  "camb",
-]
-spt = [
-  "candl-like>=2.2",
-  "spt-candl-data>=2.0",
-  "classy>=3.2",
-]
 vegas = ["vegas>=6.0"]
 nautilus = ["nautilus-sampler>=1.0"]
 nessai = ["nessai>=0.15"]

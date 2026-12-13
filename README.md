@@ -1,22 +1,24 @@
 # marg_fast_slow
 
-(Currently in development)
+`marg_fast_slow` provides tools for numerically marginalising "fast" nuisance
+parameters out of expensive likelihoods at each "slow" parameter point,
+exposing a lower-dimensional slow-only marginal log-likelihood to samplers or
+likelihood emulators such as [BOBE](https://github.com/BOBE-Sampler/BOBE).
 
-`marg_fast_slow` provides reusable utilities for marginalising fast nuisance
-parameters from cosmological likelihoods.  The package is designed around a
-small core API:
+The package is built around a small, framework-agnostic core API:
 
-1. freeze a slow point into a `FastProblem`;
-2. pass that problem to a `FastIntegrator`;
-3. return a slow-only marginal log-likelihood.
+1. Freeze a slow parameter point into a `FastProblem` (using `JaxFastSlowModel`
+   for generic Python/JAX models or `MarginalizedCobayaLikelihood` for native
+   Cobaya likelihoods).
+2. Integrate over the fast parameters with a `FastIntegrator`.
+3. Evaluate the resulting slow-only log-likelihood via
+   `MarginalizedLogLikelihood` (or directly inside Cobaya).
+4. Optionally recover the joint slow+fast posterior in post-processing with
+   `resample_joint_posterior`.
 
-JAX is a core dependency and is used for differentiation and vectorised
-evaluation where possible.  BOBE and Cobaya integrations are optional.
-
-Likelihood examples use a conditional Gaussian from an LCDM reference covariance
-as their default optimizer preconditioner when one is configured. The target
-likelihood is always optimized and its local Hessian defines the final Laplace
-proposal. Missing reference data selects local-Hessian optimizer scaling.
+JAX is a core dependency (used for automatic differentiation and batched
+evaluation, with 64-bit precision enabled on import). Integrations with BOBE,
+Cobaya, and external Monte Carlo / nested samplers are optional.
 
 ## Installation
 
@@ -26,105 +28,81 @@ From this repository:
 pip install -e .
 ```
 
-With the optional BOBE and Cobaya adapters:
+Optional extras in `pyproject.toml`:
 
-```bash
-pip install -e '.[bobe,cobaya]'
-```
+* `bobe`, `cobaya` — BOBE and Cobaya support (`pip install -e '.[bobe,cobaya]'`)
+* `vegas`, `nautilus`, `nessai`, or `samplers` (all three) — optional external
+  integrators (`pip install -e '.[samplers]'`)
+* `dev` — test and lint tooling (`pip install -e '.[dev]'`)
 
-For the native SPT Cobaya likelihood:
-
-```bash
-pip install -e '.[bobe,cobaya,spt]'
-```
-
-For the native Clipy Planck Cobaya likelihood:
-
-```bash
-pip install -e '.[bobe,cobaya,clipy]'
-```
-
-For development:
-
-```bash
-pip install -e '.[dev]'
-```
-
-## Minimal Usage
+## Minimal Example
 
 ```python
 import numpy as np
 
-from marg_fast_slow import BoundedLaplaceISIntegrator, GaussianCovModel
-from marg_fast_slow.likelihoods import MarginalizedLogLikelihood
+from marg_fast_slow import (
+    BoundedLaplaceISIntegrator,
+    JaxFastSlowModel,
+    MarginalizedLogLikelihood,
+)
 
-model = GaussianCovModel(
-    mean=np.zeros(3),
-    covariance=np.eye(3),
-    param_names=["s", "f0", "f1"],
+
+def log_density(slow, fast):
+    # Example unnormalised log-posterior with 1 slow and 2 fast parameters
+    s = slow[0]
+    f0, f1 = fast[0], fast[1]
+    return -0.5 * (s**2 + (f0 - 0.5 * s) ** 2 + (f1 + 0.2 * f0) ** 2 / 0.25)
+
+
+model = JaxFastSlowModel(
+    log_density,
     slow_names=["s"],
     fast_names=["f0", "f1"],
+    fast_bounds={"f0": (-5.0, 5.0), "f1": (-5.0, 5.0)},
 )
+integrator = BoundedLaplaceISIntegrator(n_residual_draws=512, seed=0)
+likelihood = MarginalizedLogLikelihood(model, integrator)
 
-likelihood = MarginalizedLogLikelihood(
-    model,
-    BoundedLaplaceISIntegrator(n_residual_draws=2048),
-)
 logz = likelihood(np.array([0.2]))
+result = likelihood.evaluate(np.array([0.2]))
+print(f"logZ = {logz:.4f} +/- {result.logz_err:.4f}")
 ```
 
-## Laplace integrators
+## Integrators
 
-The public API exposes two methods:
+### Bounded Laplace + Importance Sampling (default)
 
-- `BoundedLaplaceIntegrator` (factory name `bounded_laplace`) optimizes the fast
-  parameters, constructs a local Gaussian from the Hessian at the mode, and
-  evaluates the corresponding Laplace integral.
-- `BoundedLaplaceISIntegrator` (factory name `bounded_laplace_is`) starts from
-  the same quadratic approximation and applies an importance-sampling
-  correction using evaluations of the true target. It uses 256 residual draws
-  by default, configured with `n_residual_draws`.
+* **`BoundedLaplaceISIntegrator`** (`"bounded_laplace_is"`): Locates the
+  conditional fast-space MAP with bounded L-BFGS-B (using automatic diagonal
+  Hessian coordinate scaling by default), forms a local quadratic approximation
+  from the mode gradient and Hessian, accounts for finite prior-box truncation
+  via Monte Carlo box-probability estimation, and applies an importance-sampling
+  correction from the truncated Gaussian proposal to handle non-Gaussianity.
+  It reports `logz`, `logz_err`, effective sample size (ESS), and conditional
+  samples/weights suitable for post-processing recovery.
+* **`BoundedLaplaceIntegrator`** (`"bounded_laplace"`): The same bounded
+  Laplace approximation without the importance-sampling correction.
 
-Both methods integrate either over all fast-parameter space when
-`FastProblem.bounds=None`, or over a fully finite box. For a finite box, the
-Laplace value includes the Gaussian probability mass inside the bounds. The IS
-method samples its Gaussian proposal within the same bounds and includes the
-proposal's box normalization in the importance weights. Bounds therefore
-specify the integration support in the fast parameters' physical coordinates.
+### Other Integrators
 
-`MarginalResult.mode` contains the optimized fast point and
-`MarginalResult.covariance` contains the fitted curvature covariance. IS
-results also provide `MarginalResult.proposal_covariance`, which records the
-covariance used to draw proposal samples after applying `proposal_std_scale`.
-Diagnostics report the Gaussian box probability, Monte Carlo uncertainty,
-effective sample size, target-evaluation count, timings, and proposal details.
+* **Quadrature (built-in)**: `GridIntegrator` (`"grid"`, supporting
+  `gauss_legendre` and `midpoint` rules) and `GaussHermiteIntegrator`
+  (`"gauss_hermite"`) for low-dimensional fast spaces.
+* **External samplers** (for strongly non-Gaussian or multimodal fast
+  conditionals, installed via their optional extras):
+  * `VegasIntegrator` (`"vegas"`) — adaptive Monte Carlo integration via
+    [`vegas`](https://github.com/gplepage/vegas).
+  * `NautilusIntegrator` (`"nautilus"`) — importance nested sampling via
+    [`nautilus-sampler`](https://github.com/johannesulf/nautilus).
+  * `NessaiIntegrator` (`"nessai"`) — normalizing-flow nested sampling via
+    [`nessai`](https://github.com/mj-will/nessai).
 
-Numerical or sampling failures raise `IntegrationFailure` with a machine-readable
-reason and diagnostic context. The likelihood wrappers record that information
-and propagate the exception to their caller.
+All integrators share the `FastIntegrator` interface and can be constructed
+directly in Python or via `build_integrator` using either a registered name or
+a custom import path (e.g. `"my_pkg.my_mod:MyIntegrator"`).
 
-## Examples
+## Cosmology Examples
 
-- `examples/01_lcdm_lite`: Planck-lite LCDM with one fast calibration parameter.
-- `examples/02_camspec_desi`: high-l CamSpec TTTEEE + DESI with JAX fast marginalisation.
-- `examples/03_clipy_planck`: Planck plik TTTEEE+lowT+lowE with 21D clipy nuisance marginalisation.
-- `examples/04_spt_candl`: full SPT-3G D1 T&E + MUSE ϕϕ for LCDM and LCDM+Neff+YHe, with 43D candl nuisance marginalisation.
-
-The SPT directory provides native Cobaya YAMLs for LCDM and LCDM+Neff+YHe.
-Each YAML places the 43-dimensional nuisance integrator inside the likelihood
-block and can be passed directly to either `cobaya-run` or the directory's
-YAML-driven BOBE runner.
-
-The Clipy directory provides native Cobaya YAMLs for LCDM and five extensions.
-Each combines high-l plik, Commander lowT, and SimAll lowE; its likelihood block
-owns all 21 Planck nuisance parameters and their normalized Cobaya priors. Any
-of the YAMLs can be passed directly to Cobaya or to the directory's single BOBE
-runner. Its post-processing script recovers the private nuisance posterior from
-a saved BOBE slow chain using the same YAML.
-
-Each example README lists only the external packages and data needed by that
-example.
-
-## TODOS
-
-- add extended-model results
+See [`examples/README.md`](examples/README.md) for the Planck 2018 and
+CMB-SPA + DESI DR2 Cobaya/BOBE examples, runner scripts, and likelihood
+references.

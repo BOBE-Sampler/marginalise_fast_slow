@@ -121,7 +121,7 @@ def configure_xla_host_devices() -> None:
 def add_common_bobe_args(
     parser: argparse.ArgumentParser,
     *,
-    default_clf: str = "ellipsoid",
+    default_clf: str = "svm",
     default_max_evals: int = 500,
     output_layout_hint: str = "<output-dir>/<yaml-stem>/seed_<seed>/clf_<clf>/",
     name_suffix_hint: str = "_seed_<seed>_clf_<clf>",

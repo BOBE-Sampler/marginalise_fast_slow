@@ -257,8 +257,8 @@ class CandlSPTMarginalized(MarginalizedCobayaLikelihood):
             import candl
         except ImportError as error:
             raise ImportError(
-                "CandlSPTMarginalized requires candl. Install this package "
-                "with `pip install .[cobaya,spt]`."
+                "CandlSPTMarginalized requires candl (candl-like) and the "
+                "corresponding SPT data package."
             ) from error
 
         init_args = dict(self.additional_args or {})
