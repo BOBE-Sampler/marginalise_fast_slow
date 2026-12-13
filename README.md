@@ -63,9 +63,8 @@ model = JaxFastSlowModel(
 integrator = BoundedLaplaceISIntegrator(n_residual_draws=512, seed=0)
 likelihood = MarginalizedLogLikelihood(model, integrator)
 
-logz = likelihood(np.array([0.2]))
-result = likelihood.evaluate(np.array([0.2]))
-print(f"logZ = {logz:.4f} +/- {result.logz_err:.4f}")
+result = likelihood.evaluate(np.array([0.2]))  # or likelihood(slow) for a float
+print(f"logZ = {result.logz:.4f} +/- {result.logz_err:.4f}")
 ```
 
 ## Integrators
