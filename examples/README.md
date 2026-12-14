@@ -8,6 +8,8 @@ The scripts produce the results in our associated paper [arXiv:XXXX.XXXXX](https
 To simply use the likelihoods in your own pipeline, you will need to install cobaya and the required likelihood packages.
 Refer to [Cobaya](https://cobaya.readthedocs.io/) and the individual likelihood repositories listed under [References](#references). For running the examples, you need to install the required theory codes and BOBE in addition to the likelihood packages.
 
+> **Note:** When using the external CMB likelihoods (`clipy` / `candl`), `jax > 0.10` may run into compatibility issues; `marg_fast_slow` itself has no such JAX version restriction.
+
 ## Scripts
 
 * [`run_bobe.py`](run_bobe.py) — run BOBE from any marginalized Cobaya YAML.
