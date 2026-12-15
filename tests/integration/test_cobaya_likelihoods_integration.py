@@ -81,7 +81,8 @@ def _lcdm_camb_info(
     return info
 
 
-def test_clipy_planck_matches_direct_cobaya():
+@pytest.mark.parametrize("use_lensing", [False, True])
+def test_clipy_planck_matches_direct_cobaya(use_lensing):
     pytest.importorskip("cobaya")
     pytest.importorskip("camb")
 
@@ -115,6 +116,8 @@ def test_clipy_planck_matches_direct_cobaya():
     info["packages_path"] = packages_path
     like_name = "marg_fast_slow.cobaya_likelihoods.ClipyPlanckMarginalized"
     info["likelihood"][like_name]["diagnostics"] = False
+    if use_lensing:
+        info["likelihood"][like_name]["use_lensing"] = True
 
     try:
         model = get_model(info)
@@ -126,6 +129,7 @@ def test_clipy_planck_matches_direct_cobaya():
     assert np.all(np.isfinite(loglikes))
 
     like = model.likelihood[like_name]
+    assert ("pp" in like.get_requirements()["Cl"]) is use_lensing
     problem = like.make_fast_problem()
 
     # In-process reference: direct clipy.clik + Cobaya's upstream Planck Prior.
@@ -149,9 +153,11 @@ def test_clipy_planck_matches_direct_cobaya():
         )
 
     spectra = like.provider.get_Cl(ell_factor=False, units="FIRASmuK2")
-    cl_order = ("tt", "ee", "bb", "te", "tb", "eb")
+    cmb_order = ("tt", "ee", "bb", "te", "tb", "eb")
+    lensing_order = ("pp", *cmb_order)
     ref = np.asarray(like.fast_reference, dtype=float)
     bounds = np.asarray(like.fast_bounds, dtype=float)
+    assert ("lensing" in like.component_loglikes(ref)) is use_lensing
     test_points = [
         ref,
         _perturb_inside(ref, bounds, 0.01),
@@ -164,15 +170,17 @@ def test_clipy_planck_matches_direct_cobaya():
 
         direct_data = 0.0
         for clik_like in direct_cliks.values():
-            lmax = int(np.max(np.asarray(clik_like.lmax)))
+            lmax_array = np.asarray(clik_like.lmax, dtype=int)
+            lmax = int(np.max(lmax_array))
+            cl_order = lensing_order if len(lmax_array) == 7 else cmb_order
             cls = np.stack(
                 [
                     (
                         np.asarray(spectra[name][: lmax + 1], dtype=float)
-                        if name in spectra
+                        if ell_max >= 0 and name in spectra
                         else np.zeros(lmax + 1, dtype=float)
                     )
-                    for name in cl_order
+                    for name, ell_max in zip(cl_order, lmax_array)
                 ]
             )
             direct_data += float(clik_like(cls, nuisance))

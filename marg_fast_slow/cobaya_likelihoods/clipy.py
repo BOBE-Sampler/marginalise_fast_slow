@@ -39,6 +39,7 @@ _COMPONENTS = {
     "lowT": "planck_2018_lowl.TT_clik",
     "lowE": "planck_2018_lowl.EE_clik",
 }
+_LENSING_COMPONENT = "planck_2018_lensing.clik"
 
 
 def _uniform_param(reference: float, lo: float, hi: float) -> dict[str, Any]:
@@ -150,6 +151,7 @@ _JOINT_PRIORS = (
 _PRESETS = {
     PLANCK_2018_PLIK_TTTEEE_LOWL_LOWE: {
         "components": _COMPONENTS,
+        "lensing_component": _LENSING_COMPONENT,
         "fast_parameters": _FAST_PARAMETERS,
         "fixed_parameters": _FIXED_PARAMETERS,
         "joint_priors": _JOINT_PRIORS,
@@ -157,12 +159,25 @@ _PRESETS = {
 }
 
 _CL_ORDER = ("tt", "ee", "bb", "te", "tb", "eb")
+_LENSING_CL_ORDER = ("pp", *_CL_ORDER)
+
+
+def _spectrum_order(lmax: Sequence[int]) -> tuple[str, ...]:
+    if len(lmax) == len(_CL_ORDER):
+        return _CL_ORDER
+    if len(lmax) == len(_LENSING_CL_ORDER):
+        return _LENSING_CL_ORDER
+    raise ValueError(
+        f"unsupported clipy lmax length {len(lmax)}; expected "
+        f"{len(_CL_ORDER)} (CMB) or {len(_LENSING_CL_ORDER)} (lensing)"
+    )
 
 
 def _preset(name: str | None) -> dict[str, Any]:
     if name is None:
         return {
             "components": {},
+            "lensing_component": _LENSING_COMPONENT,
             "fast_parameters": {},
             "fixed_parameters": {},
             "joint_priors": (),
@@ -216,6 +231,7 @@ class ClipyPlanckMarginalized(MarginalizedCobayaLikelihood):
     """Marginalise Planck nuisance parameters inside a Cobaya likelihood."""
 
     preset: str | None = PLANCK_2018_PLIK_TTTEEE_LOWL_LOWE
+    use_lensing: bool = False
     components: Mapping[str, str] | None = None
     component_files: Mapping[str, str] | None = None
     fast_parameters: Mapping[str, Any] | None = None
@@ -241,14 +257,39 @@ class ClipyPlanckMarginalized(MarginalizedCobayaLikelihood):
     }
 
     def initialize(self) -> None:
+        if not isinstance(self.use_lensing, (bool, np.bool_)):
+            raise TypeError("use_lensing must be a boolean")
+        self.use_lensing = bool(self.use_lensing)
+
         settings = _preset(self.preset)
         components = merge_nested_mapping(
             settings["components"], self.components, "components"
         )
-        if set(components) != {"highl", "lowT", "lowE"}:
+        if self.use_lensing:
+            if "lensing" not in components:
+                components["lensing"] = settings["lensing_component"]
+            expected_components = {"highl", "lowT", "lowE", "lensing"}
+        else:
+            expected_components = {"highl", "lowT", "lowE"}
+        if set(components) != expected_components:
+            if not self.use_lensing and "lensing" in components:
+                raise ValueError(
+                    "components includes 'lensing' while use_lensing is "
+                    "False; set use_lensing=True to enable Planck lensing"
+                )
             raise ValueError(
-                "components must contain exactly highl, lowT, and lowE"
+                "components must contain exactly "
+                + ", ".join(sorted(expected_components))
             )
+        for short_name, component_name in components.items():
+            if (
+                not isinstance(component_name, str)
+                or not component_name.strip()
+            ):
+                raise ValueError(
+                    f"component {short_name!r} must be a non-empty Cobaya "
+                    "likelihood name"
+                )
         fast_settings = merge_nested_mapping(
             settings["fast_parameters"],
             self.fast_parameters,
@@ -364,6 +405,8 @@ class ClipyPlanckMarginalized(MarginalizedCobayaLikelihood):
             )
         likelihoods = {}
         component_lmax = {}
+        component_cl_order = {}
+        component_single_row: dict[str, int | None] = {}
         requirements: dict[str, int] = {}
         resolved_files = {}
         for short_name, component_name in components.items():
@@ -395,15 +438,48 @@ class ClipyPlanckMarginalized(MarginalizedCobayaLikelihood):
             likelihood = clipy.clik(str(filename), **options)
             likelihoods[short_name] = likelihood
             resolved_files[short_name] = str(filename)
-            lmax = int(np.max(np.asarray(likelihood.lmax)))
+            lmax_array = np.asarray(likelihood.lmax, dtype=int)
+            cl_order = _spectrum_order(lmax_array)
+            lmax = int(np.max(lmax_array))
+            if lmax < 0:
+                raise ValueError(
+                    f"Planck component {short_name!r} does not request any Cl "
+                    "spectra"
+                )
             component_lmax[short_name] = lmax
-            for spectrum, ell_max in zip(_CL_ORDER, likelihood.lmax):
+            component_cl_order[short_name] = cl_order
+            # Guard against clipy treating a 2D (n_spectra, lmax+1) array as a
+            # batch of 1D vectors when a single spectrum and no extra params
+            # make parlen == lmax + 1.
+            parlen = getattr(likelihood, "parlen", None)
+            active_rows = np.flatnonzero(lmax_array >= 0)
+            if (
+                parlen is not None
+                and int(np.asarray(parlen).item()) == lmax + 1
+                and len(active_rows) == 1
+            ):
+                component_single_row[short_name] = int(active_rows[0])
+            else:
+                component_single_row[short_name] = None
+            for spectrum, ell_max in zip(cl_order, lmax_array):
                 ell_max = int(ell_max)
                 if ell_max >= 0:
                     requirements[spectrum] = max(
                         requirements.get(spectrum, -1), ell_max
                     )
 
+        has_lensing_spectra = any(
+            cl_order == _LENSING_CL_ORDER
+            for cl_order in component_cl_order.values()
+        )
+        self._theory_order = (
+            _LENSING_CL_ORDER if has_lensing_spectra else _CL_ORDER
+        )
+        self._component_row_start = {
+            name: len(self._theory_order) - len(cl_order)
+            for name, cl_order in component_cl_order.items()
+        }
+        self._component_single_row = component_single_row
         self.components = dict(components)
         self.component_files = resolved_files
         self.clipy_likelihoods = likelihoods
@@ -442,9 +518,14 @@ class ClipyPlanckMarginalized(MarginalizedCobayaLikelihood):
         return deepcopy(self._requirements)
 
     def _build_fast_functions(self) -> None:
-        likelihoods = tuple(self.clipy_likelihoods.values())
-        component_lmax = tuple(
-            self._component_lmax[name] for name in self.clipy_likelihoods
+        component_specs = tuple(
+            (
+                likelihood,
+                self._component_row_start[name],
+                self._component_lmax[name],
+                self._component_single_row[name],
+            )
+            for name, likelihood in self.clipy_likelihoods.items()
         )
         fast_names = self.fast_names
         fixed_items = tuple(self.fixed_parameters.items())
@@ -458,12 +539,18 @@ class ClipyPlanckMarginalized(MarginalizedCobayaLikelihood):
                 name: fast[index] for index, name in enumerate(fast_names)
             }
             nuisance.update(fixed_items)
-            return jnp.stack(
-                tuple(
-                    likelihood(theory[:, : lmax + 1], nuisance)
-                    for likelihood, lmax in zip(likelihoods, component_lmax)
+            values = []
+            for likelihood, row_start, lmax, single_row in component_specs:
+                if single_row is not None:
+                    cls = theory[row_start + single_row, : lmax + 1]
+                else:
+                    cls = theory[row_start:, : lmax + 1]
+                values.append(
+                    jnp.asarray(likelihood(cls, nuisance), dtype=float).reshape(
+                        ()
+                    )
                 )
-            )
+            return jnp.stack(values)
 
         def raw_fast_logprior(fast):
             values = fast[normal_indices]
@@ -497,18 +584,31 @@ class ClipyPlanckMarginalized(MarginalizedCobayaLikelihood):
 
     def _theory_cls(self):
         spectra = self.provider.get_Cl(ell_factor=False, units="FIRASmuK2")
+        required = self._requirements["Cl"]
         rows = []
-        for spectrum in _CL_ORDER:
-            if spectrum in spectra:
-                values = np.asarray(spectra[spectrum])
-                if len(values) < self._data_lmax + 1:
-                    raise ValueError(
-                        f"Cobaya theory spectrum {spectrum!r} does not cover "
-                        f"ell={self._data_lmax}"
-                    )
-                rows.append(jnp.asarray(values[: self._data_lmax + 1]))
-            else:
+        for spectrum in self._theory_order:
+            required_lmax = required.get(spectrum, -1)
+            if required_lmax < 0:
                 rows.append(jnp.zeros(self._data_lmax + 1, dtype=float))
+                continue
+            if spectrum not in spectra:
+                if spectrum in ("tb", "eb"):
+                    rows.append(jnp.zeros(self._data_lmax + 1, dtype=float))
+                    continue
+                raise ValueError(
+                    "Cobaya theory provider did not return required spectrum "
+                    f"{spectrum!r}"
+                )
+            values = np.asarray(spectra[spectrum], dtype=float)
+            if len(values) < required_lmax + 1:
+                raise ValueError(
+                    f"Cobaya theory spectrum {spectrum!r} does not cover "
+                    f"ell={required_lmax}"
+                )
+            row = np.zeros(self._data_lmax + 1, dtype=float)
+            usable = min(len(values), self._data_lmax + 1)
+            row[:usable] = values[:usable]
+            rows.append(jnp.asarray(row, dtype=float))
         return jnp.stack(rows)
 
     def fast_logprior(self, fast, *, normalized: bool | None = None) -> float:
@@ -520,7 +620,7 @@ class ClipyPlanckMarginalized(MarginalizedCobayaLikelihood):
         return value + (self._prior_log_normalization if normalized else 0.0)
 
     def component_loglikes(self, fast, *, theory=None) -> dict[str, float]:
-        """Return data-only log likelihoods for the three Planck components."""
+        """Return data-only log likelihoods for each loaded Planck component."""
 
         if theory is None:
             theory = self._theory_cls()
